@@ -3,10 +3,11 @@
 :root { color-scheme: dark light; --bg: #050708; --fg: #eceae4; --dim: #9ba29f; --line: rgb(236 234 228 / 0.16); }
 @media (prefers-color-scheme: light) { :root { --bg: #d2d4ce; --fg: #101314; --dim: #4c5351; --line: rgb(16 19 20 / 0.2); } }
 * { box-sizing: border-box; margin: 0; }
-body { min-height: 100dvh; background: var(--bg); color: var(--fg); font: 400 16px/1.5 'Mona Sans Variable', system-ui, sans-serif; display: grid; grid-template-rows: auto 1fr; gap: 26px; padding: 30px 20px; justify-items: center; }
-header { max-width: 62ch; text-align: center; }
+body { min-height: 100dvh; background: var(--bg); color: var(--fg); font: 400 16px/1.5 'Mona Sans Variable', system-ui, sans-serif; display: grid; grid-template-rows: auto 1fr; gap: 24px; padding: 24px 20px; justify-items: center; }
+header { max-width: 80ch; text-align: center; }
 h1 { font-size: clamp(24px, 4vw, 34px); line-height: 1.15; font-weight: 600; font-stretch: 116%; letter-spacing: -0.028em; margin-bottom: 8px; }
 p { color: var(--dim); text-wrap: pretty; }
 a { color: var(--fg); text-underline-offset: 0.2em; }
 main { display: flex; flex-wrap: wrap; justify-content: center; gap: 26px; }
-iframe { width: min(390px, calc(100vw - 40px)); height: 800px; border: 0; border-radius: 44px; outline: 1px solid var(--line); outline-offset: 6px; }
+/* Both phones in one window, down to where one writes. */
+iframe { width: min(390px, calc(100vw - 40px)); height: clamp(560px, 100dvh - 190px, 800px); border: 0; border-radius: 44px; outline: 1px solid var(--line); outline-offset: 6px; }
