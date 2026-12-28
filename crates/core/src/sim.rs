@@ -10,6 +10,8 @@ use crate::dsp::Sinc;
 use crate::fft::Fft;
 use crate::phy::SAMPLE_RATE;
 use crate::rng::Rng;
+use crate::station::{Event, Station};
+use std::collections::VecDeque;
 use std::f64::consts::PI;
 
 const SPEED_OF_SOUND: f64 = 343.0;
@@ -46,6 +48,9 @@ pub struct Scene {
     /// Hard upper limit of the microphone path, if the system imposes one.
     pub lowpass_hz: Option<f64>,
     pub seed: u64,
+    /// Another number is another moment in the same place: hands and noise
+    /// differ, the room and the phones do not.
+    pub moment: u64,
 }
 
 impl Scene {
@@ -64,6 +69,7 @@ impl Scene {
             coloured: true,
             lowpass_hz: None,
             seed,
+            moment: 0,
         }
     }
 
@@ -83,6 +89,9 @@ impl Scene {
         // Every arrival direction sees the hand's motion differently, which is
         // what makes real echoes shimmer.
         let paths = self.impulse_response(&mut rng);
+        if self.moment > 0 {
+            rng = Rng::new(rng.next_u64() ^ self.moment);
+        }
         let axes: [[f64; 6]; 3] = std::array::from_fn(|_| {
             std::array::from_fn(|i| if i < 3 { [0.9, 2.6, 7.0][i] * rng.range(0.6, 1.2) } else { rng.range(0.0, 6.3) })
         });
@@ -241,6 +250,77 @@ impl Scene {
                 (f[i].re as f64 * gain * envelope) as f32
             })
             .collect()
+    }
+}
+
+/// Two phones in one room, with their apps running, played out in simulated time.
+pub struct Conversation {
+    pub phones: [Station; 2],
+    /// How each hears the other.
+    pub scenes: [Scene; 2],
+    pub now: f64,
+    /// Seconds each phone is deaf after playing a sound.
+    pub deaf_for: [f64; 2],
+    /// What each microphone is going to pick up from now on.
+    ears: [VecDeque<f32>; 2],
+    /// When the sound each is playing ends.
+    playing: [Option<f64>; 2],
+    deaf_until: [f64; 2],
+    rng: Rng,
+    /// Seconds each phone spent playing.
+    pub talked: [f64; 2],
+}
+
+impl Conversation {
+    pub fn new(scene: Scene) -> Self {
+        let back = Scene { seed: scene.seed ^ 0xBAC4, drift_ppm: -scene.drift_ppm, ..scene.clone() };
+        Conversation {
+            phones: [Station::new(scene.seed * 2), Station::new(scene.seed * 2 + 1)],
+            rng: Rng::new(scene.seed ^ 0x70CC),
+            scenes: [back, scene],
+            now: 0.0,
+            deaf_for: [0.0; 2],
+            ears: Default::default(),
+            playing: [None; 2],
+            deaf_until: [0.0; 2],
+            talked: [0.0; 2],
+        }
+    }
+
+    /// Let 20 ms pass and collect what happened on each phone.
+    pub fn step(&mut self) -> [Vec<Event>; 2] {
+        const STEP: usize = 960;
+        self.now += STEP as f64 / SAMPLE_RATE;
+        std::array::from_fn(|me| {
+            let heard: Vec<f32> = (0..STEP)
+                .map(|_| self.ears[me].pop_front().unwrap_or(0.0) + self.rng.gauss() as f32 * 1e-4)
+                .collect();
+            if self.playing[me].is_some_and(|end| self.now >= end) {
+                self.playing[me] = None;
+                self.deaf_until[me] = self.now + self.deaf_for[me];
+                self.phones[me].played(self.now);
+            }
+            if self.playing[me].is_none() && self.now >= self.deaf_until[me] {
+                self.phones[me].hear(&heard, self.now);
+            }
+            if let Some(sound) = self.phones[me].tick(self.now) {
+                let seconds = sound.len() as f64 / SAMPLE_RATE;
+                self.talked[me] += seconds;
+                self.playing[me] = Some(self.now + seconds + 0.03);
+                // The scene starts with a moment of silence, which stands for
+                // the delay that phones add on the way out and in.
+                let scene = &mut self.scenes[1 - me];
+                scene.moment += 1;
+                let ear = &mut self.ears[1 - me];
+                for (i, v) in scene.transmit(&sound).into_iter().enumerate() {
+                    match ear.get_mut(i) {
+                        Some(e) => *e += v,
+                        None => ear.push_back(v),
+                    }
+                }
+            }
+            std::iter::from_fn(|| self.phones[me].poll()).collect()
+        })
     }
 }
 

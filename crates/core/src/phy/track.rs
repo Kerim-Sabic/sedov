@@ -4,9 +4,8 @@
 use super::{N, SYMBOL};
 use crate::complex::C32;
 
-/// Clocks up to this far apart, or phones approaching this fast, are nothing
-/// unusual: samples per symbol.
-const TYPICAL_DRIFT: f64 = 0.35;
+/// How far off the first guess of the speed usually is, in samples per symbol.
+const FIRST_GUESS: f64 = 0.15;
 /// How much a hand changes that from one symbol to the next.
 const TYPICAL_JERK: f64 = 0.08;
 
@@ -24,9 +23,11 @@ pub(super) struct Track {
 
 impl Track {
     /// `start` is the first sample of the beacon's window, which defines what
-    /// "on time" means.
-    pub fn new(start: f64) -> Self {
-        Track { centre: start + N as f64 / 2.0, speed: 0.0, pp: 0.0, pv: 0.0, vv: TYPICAL_DRIFT * TYPICAL_DRIFT }
+    /// "on time" means. `step` is a first guess at received samples per
+    /// transmitted sample.
+    pub fn new(start: f64, step: f64) -> Self {
+        let speed = (step - 1.0) * SYMBOL as f64;
+        Track { centre: start + N as f64 / 2.0, speed, pp: 0.0, pv: 0.0, vv: FIRST_GUESS * FIRST_GUESS }
     }
 
     /// Received samples per transmitted sample.
@@ -109,7 +110,7 @@ mod tests {
     fn locks_on_to_a_drifting_clock() {
         for drift in [-0.5, -0.2, 0.0, 0.3, 0.5] {
             let mut rng = Rng::new(5);
-            let mut t = Track::new(0.0);
+            let mut t = Track::new(0.0, 1.0 + (drift + 0.1) / SYMBOL as f64);
             let mut errors = Vec::new();
             for symbol in 1..12 {
                 t.next();

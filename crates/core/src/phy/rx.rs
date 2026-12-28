@@ -24,13 +24,12 @@ use std::collections::VecDeque;
 use std::f32::consts::TAU;
 
 const LDPC_ITERATIONS: usize = 40;
+/// No frame is longer; whatever claims to be is not worth waiting for.
+const MAX_SYMBOLS: usize = 160;
 /// Times each symbol is guessed; every guess starts from a cleaner signal.
 const ROUNDS: usize = 2;
 /// Solver steps per symbol to keep the room model current.
 const LEARN_PASSES: usize = 5;
-/// Most times a group of packets is demodulated again with the help of what
-/// error correction made of it.
-const REPLAYS: usize = 3;
 /// Log-likelihood ratio of a bit that is known for certain.
 const CERTAIN: f32 = 40.0;
 /// Error, relative to the signal, that no model explains: carriers disturbing
@@ -164,6 +163,9 @@ pub struct Receiver {
     frame: Option<Box<Frame>>,
     events: VecDeque<Event>,
     view: View,
+    /// Most times a group of packets is demodulated again with the help of
+    /// what error correction made of it.
+    replays: usize,
 }
 
 impl Default for Receiver {
@@ -198,6 +200,7 @@ impl Receiver {
                 snr_db: [0.0; BANDS],
                 echo: vec![0.0; N],
             },
+            replays: 3,
         }
     }
 
@@ -230,6 +233,22 @@ impl Receiver {
     /// Samples received so far.
     pub fn position(&self) -> u64 {
         self.base + self.buf.len() as u64
+    }
+
+    /// Forget what was heard so far, such as our own voice.
+    pub fn reset(&mut self) {
+        self.base = self.position();
+        self.buf.clear();
+        self.scan_at = self.base;
+        self.last_start = u64::MAX;
+        self.frame = None;
+        self.events.clear();
+    }
+
+    /// How often to go over a group of packets again if some of it did not
+    /// decode. Zero is quickest, 3 gets the most out of a bad link.
+    pub fn set_effort(&mut self, replays: usize) {
+        self.replays = replays;
     }
 
     /// Whether a frame is being received right now.
@@ -291,7 +310,7 @@ impl Receiver {
             noticed: self.scan_at + (WINDOW - N) as u64,
             stage: Stage::Sounding,
             symbol: 0,
-            track: Track::new(hit.start as f64),
+            track: Track::new(hit.start as f64, 1.0),
             link: None,
             quiet: Vec::new(),
             centres: Vec::new(),
@@ -359,15 +378,39 @@ impl Receiver {
         let mut start = f.hit.start as f64 - (GUARD - LEAD) as f64;
         let half = N as f64 / 2.0;
         f.quiet = self.observe(start - (GUARD + 64) as f64 - half, 1.0);
-        let look = |start: f64| Room::sound(&self.ffts, beacon, &self.observe(start + half, 1.0), &f.quiet, &ramp);
+        let step = self.stretch(beacon, start + half);
+        let look = |start: f64| Room::sound(&self.ffts, beacon, &self.observe(start + half, step), &f.quiet, &ramp);
         let (room, _) = look(start);
         start += room.first_arrival() as f64 - LEAD as f64;
         let (room, floor) = look(start);
         self.view.echo.copy_from_slice(room.taps());
-        f.track = Track::new(start);
+        f.track = Track::new(start, step);
         f.centres.push(f.track.centre);
         f.track.next();
         f.link = Some(Link { room, previous: beacon.wave.clone(), floor, error: 0.1, uneven: [1.0; BANDS] });
+    }
+
+    /// How much slower the other phone's clock seems to run, or the hands move
+    /// apart: received samples per transmitted one. Reading the beacon at the
+    /// wrong pace blurs its carriers into the silent ones between them.
+    fn stretch(&self, beacon: &Beacon, centre: f64) -> f64 {
+        const PACE: f64 = 75e-6;
+        let blur = |k: i32| -> f64 {
+            let seen = self.observe(centre, 1.0 + k as f64 * PACE);
+            let blocks = beacon.span().step_by(8).map(|c| {
+                let level = seen[c..c + 8].iter().map(|v| v.norm_sqr()).sum::<f32>();
+                (seen[c + 4].norm_sqr() / level.max(1e-20)) as f64
+            });
+            blocks.sum()
+        };
+        // It grows with the square of the error: fit a parabola to five points.
+        let b: Vec<f64> = (-2..=2).map(blur).collect();
+        let slope = (2.0 * (b[4] - b[0]) + b[3] - b[1]) / 10.0;
+        let bend = (2.0 * (b[4] + b[0] - b[2]) - b[3] - b[1]) / 14.0;
+        if bend <= 0.0 {
+            return 1.0;
+        }
+        1.0 + (-slope / (2.0 * bend)).clamp(-2.5, 2.5) * PACE
     }
 
     /// Demodulate one symbol and append its soft bits to `f.soft`.
@@ -394,8 +437,10 @@ impl Receiver {
         };
         let used = map.0.iter().filter(|&&b| b > 0).count().max(1) as f32;
         f.snr_sum += self.view.snr_db.iter().sum::<f32>() / used;
-        f.errors.0.iter_mut().zip(link.uneven).for_each(|(e, u)| *e += u * link.error);
-        f.errors.1 += 1.0;
+        // It takes a few symbols to get to know the room.
+        let weight = f.symbol.min(8) as f32;
+        f.errors.0.iter_mut().zip(link.uneven).for_each(|(e, u)| *e += weight * u * link.error);
+        f.errors.1 += weight;
 
         f.link = Some(link);
         f.track.next();
@@ -511,7 +556,8 @@ impl Receiver {
             return true;
         }
         debug_assert_eq!(f.soft.len(), header::cells(channel));
-        let Some(h) = Header::decode(&f.soft, &self.viterbi) else {
+        let header = Header::decode(&f.soft, &self.viterbi);
+        let Some(h) = header.filter(|h| h.kind != Kind::Data || h.coding.symbols(h.count as usize) <= MAX_SYMBOLS) else {
             self.events.push_back(Event::Lost { channel });
             return false;
         };
@@ -520,7 +566,7 @@ impl Receiver {
         f.header = Some(h);
         f.next_index = h.first;
         self.events.push_back(Event::Header { channel, header: h });
-        if h.kind == Kind::Reply {
+        if h.kind != Kind::Data {
             self.finish(f);
             return false;
         }
@@ -575,7 +621,7 @@ impl Receiver {
 
             let mut packets: Vec<Option<Box<[u8; PACKET]>>> = vec![None; size];
             let mut belief = vec![0.0f32; len];
-            for round in 0..=REPLAYS {
+            for round in 0..=self.replays {
                 let known = packets.iter().flatten().count();
                 let mut bits = vec![0.0f32; len];
                 span.clone().for_each(|i| bits[place(i)] += f.soft[i]);
@@ -589,7 +635,7 @@ impl Receiver {
                 // Go over the symbols again with what is known now: to rescue the
                 // packets that failed, and to leave the room model in good shape.
                 let complete = good == size;
-                if complete && last || round == REPLAYS || round > 0 && good == known {
+                if complete && last || round == self.replays || round > 0 && good == known {
                     break;
                 }
                 self.replay(f, coding);

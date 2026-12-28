@@ -210,7 +210,7 @@ impl Transmitter {
             }
         }
 
-        let crest = crest_db(&header.coding);
+        let crest = if packets.is_empty() { 5.5 } else { crest_db(&header.coding) };
         let ramp = ramp(channel);
         let fade = ramp.len();
         let mut out = vec![0.0f32; (symbols.len() + 1) * SYMBOL + fade];

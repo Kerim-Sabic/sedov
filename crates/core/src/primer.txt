@@ -1,0 +1,25 @@
+BEGIN:VCARD
+VERSION:3.0
+FN:Ana Maria
+TEL;TYPE=CELL:+387 61 000 000
+EMAIL;TYPE=INTERNET:name@example.com
+END:VCARD
+WIFI:T:WPA;S:Home;P:password;;
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title></title><link rel="stylesheet" href="style.css"><script src="index.js"></script></head><body><div class="content"><h1></h1><p>The <a href="https://www.google.com/search?q=">link</a></p><ul><li></li></ul></div></body></html>
+{"id": 1, "name": "value", "type": "text", "date": "2026-01-01T12:00:00.000Z", "url": "https://github.com/", "items": [{"title": "", "price": 0.0, "enabled": true}, {"description": null, "count": false}]}
+id,name,date,time,amount,total,price
+import { useState } from "react";
+export default function App() { const [value, setValue] = useState(null); return (<div className="app">{value}</div>); }
+if (error) { console.log("error", error); } else { return result; }
+def main(self): for i in range(len(items)): print(f"{i}: {items[i]}")
+#include <stdio.h> int main(void) { printf("%d\n", 0); return 0; }
+SELECT * FROM users WHERE id = 1 ORDER BY name;
+
+# Notes
+- [ ] This is the first thing that we have to do today, and then there will be more of them.
+- [x] What do you think about it? Which one would you like?
+
+Hey! How are you? I'm fine, thanks. What are you doing? Are you there? See you at the station at 5 pm. I'll be there in 10 minutes. Don't forget to call me when you get home. Can you send me the photo from yesterday? Here is the address: Main Street 12. The password for the Wi-Fi is on the back of the router. Let me know if you need anything else. Thank you very much for your help! Sorry, I'm late. Good morning, good night. Happy birthday! I love you. Where should we meet tomorrow? It would be great if you could come with us this weekend, because everyone else is going. Please find attached the document with all the information about the project, including the results from last week and the plan for the next one. We should have been able to finish it before Monday, but there were some problems with the new version. You can also use the other one, which is better for people who want to work without the internet connection. January February March April May June July August September October November December Monday Tuesday Wednesday Thursday Friday Saturday Sunday
+
+Ej, šta radiš? Gdje si? Evo me, dolazim za pet minuta. Vidimo se sutra u gradu, kod kafane. Hvala ti puno! Nema na čemu. Može, dogovoreno. Šta ima novo? Ništa posebno, kod kuće sam. Pošalji mi sliku od sinoć, molim te. Kad ćeš doći? Ne znam još, javit ću ti se kasnije. Dobro jutro, laku noć, dobar dan. Sretan rođendan i sve najbolje! Izvini što kasnim, bila je gužva. Jesi li dobro? Jesam, a ti? Volim te. Treba nam još hljeba, mlijeka i kafe. Hoćeš li da idemo zajedno? To je jako dobro, ali mislim da bi bilo bolje da sačekamo do ponedjeljka. Ovo je lozinka za internet. Nisam mogao da se javim, jer mi je bio prazan telefon. Kako je bilo na poslu? U redu je, sve smo završili prije roka. ponedjeljak utorak srijeda četvrtak petak subota nedjelja januar februar mart april maj juni juli august septembar oktobar novembar decembar
+

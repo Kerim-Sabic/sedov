@@ -12,30 +12,54 @@ pub enum Kind {
     Data,
     /// The receiving side's answer: how it hears us and what it still needs.
     Reply,
+    /// The sender gave up; there is no point in asking for the rest.
+    Stop,
 }
 
-/// How long after the frame the sender will be ready to hear a reply.
+/// How long after the frame its sender will be ready to listen. Some phones
+/// play loud only while the microphone is off, and need time to reopen it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReplyWindow {
+pub enum Window {
+    /// Nobody is listening.
     None,
-    /// The sender's microphone is already open.
     Soon,
-    /// The sender must reopen its microphone first (iPhones).
     Late,
+    Later,
+}
+
+impl Window {
+    /// Seconds to wait before answering, if there is any point.
+    pub fn delay(self) -> Option<f64> {
+        match self {
+            Window::None => None,
+            Window::Soon => Some(0.04),
+            Window::Late => Some(0.6),
+            Window::Later => Some(1.4),
+        }
+    }
+
+    /// The window for a phone that needs this long to open its ears.
+    pub fn after(seconds: f64) -> Window {
+        match seconds {
+            s if s <= 0.1 => Window::Soon,
+            s if s <= 0.55 => Window::Late,
+            _ => Window::Later,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Header {
     pub kind: Kind,
-    pub window: ReplyWindow,
+    pub window: Window,
     /// Identifies the content being sent, 24 bits.
     pub session: u32,
     /// Coding of this frame's packets. In a reply: the coding to use next.
     pub coding: Coding,
-    /// Index of the first packet. In a reply: packets received so far.
+    /// Index of the first packet. In a reply: the index to go on from.
     pub first: u32,
-    /// Packets in this frame.
-    pub count: u8,
+    /// Packets in this frame, up to 1023.
+    pub count: u16,
     /// Packets that make up the content. In a reply: packets still needed.
     pub blocks: u16,
     /// Unused bytes in the last packet. In a reply: signal quality in dB.
@@ -62,7 +86,8 @@ impl Reader<'_> {
 }
 
 impl Header {
-    pub const MAX_FIRST: u32 = (1 << 20) - 1;
+    pub const MAX_INDEX: u32 = (1 << 18) - 1;
+    pub const MAX_COUNT: u16 = (1 << 10) - 1;
 
     fn to_bits(self) -> Vec<u8> {
         let mut w = Writer(Vec::with_capacity(BYTES * 8));
@@ -73,8 +98,8 @@ impl Header {
         w.put(self.coding.repeat.trailing_zeros() as u128, 2);
         w.put(self.session as u128, 24);
         w.put(self.coding.map.to_code(), 80);
-        w.put(self.first as u128, 20);
-        w.put(self.count as u128, 8);
+        w.put(self.first as u128, 18);
+        w.put(self.count as u128, 10);
         w.put(self.blocks as u128, 16);
         w.put(self.pad as u128, 8);
         let crc = crc16(&super::bits_to_bytes(&w.0));
@@ -93,8 +118,8 @@ impl Header {
         if r.take(3) != VERSION {
             return None;
         }
-        let kind = [Kind::Data, Kind::Reply].get(r.take(3) as usize).copied()?;
-        let window = [ReplyWindow::None, ReplyWindow::Soon, ReplyWindow::Late].get(r.take(2) as usize).copied()?;
+        let kind = [Kind::Data, Kind::Reply, Kind::Stop].get(r.take(3) as usize).copied()?;
+        let window = [Window::None, Window::Soon, Window::Late, Window::Later][r.take(2) as usize];
         let rate = Rate::from_index(r.take(2) as usize)?;
         let repeat = 1 << r.take(2);
         let session = r.take(24) as u32;
@@ -104,8 +129,8 @@ impl Header {
             window,
             session,
             coding: Coding { map, rate, repeat },
-            first: r.take(20) as u32,
-            count: r.take(8) as u8,
+            first: r.take(18) as u32,
+            count: r.take(10) as u16,
             blocks: r.take(16) as u16,
             pad: r.take(8) as u8,
         };
@@ -143,11 +168,11 @@ mod tests {
     pub fn sample() -> Header {
         Header {
             kind: Kind::Data,
-            window: ReplyWindow::Soon,
+            window: Window::Soon,
             session: 0xABCDEF,
             coding: Coding { map: ToneMap::uniform(2..30, 6), rate: Rate::ThreeQuarters, repeat: 1 },
             first: 70_000,
-            count: 33,
+            count: 330,
             blocks: 600,
             pad: 17,
         }

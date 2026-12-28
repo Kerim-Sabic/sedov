@@ -23,11 +23,11 @@ fn run(tx: &Transmitter, scene: &Scene, coding: Coding, symbols: usize) -> Run {
     let packets: Vec<[u8; PACKET]> = (0..sent).map(|_| std::array::from_fn(|_| rng.next_u32() as u8)).collect();
     let header = Header {
         kind: Kind::Data,
-        window: ReplyWindow::None,
+        window: Window::None,
         session: 7,
         coding,
         first: 0,
-        count: sent as u8,
+        count: sent as u16,
         blocks: sent as u16,
         pad: 0,
     };
@@ -49,7 +49,8 @@ fn main() {
     let arg = |n: usize, d: f64| std::env::args().nth(n).and_then(|s| s.parse().ok()).unwrap_or(d);
     let (shake, noise, caution) = (arg(1, 1.0), arg(2, 40.0), arg(3, 0.0) as f32);
     println!("hands {shake}, noise {noise} dB. Per frame: planned bytes/s, packets delivered, net bytes/s");
-    for d in [0.05, 0.15, 0.4, 1.0, 2.5] {
+    let only: Option<f64> = std::env::var("DIST").ok().and_then(|s| s.parse().ok());
+    for d in [0.05, 0.15, 0.4, 1.0, 2.5].into_iter().filter(|d| only.is_none_or(|o| o == *d)) {
         let runs: Vec<Vec<Run>> = std::thread::scope(|sc| {
             let rooms: Vec<_> = (0..28u64)
                 .map(|seed| {

@@ -64,13 +64,14 @@ fn clip_noise(crest: f32) -> f32 {
 /// The fastest coding expected to get through. `used` is how the frame behind
 /// `report` was sent, `caution_db` how much more to hold back than usual.
 pub fn choose(report: &Report, used: &Coding, channel: Channel, caution_db: f32) -> Coding {
-    // Faint signals are harder to judge, and leave the receiver less to learn
-    // from. Found by simulation.
+    // Faint signals leave the receiver less to learn from, and dense ones
+    // forgive less. Found by simulation.
     let margin = |bits: u8| {
         let usual = match bits {
             2 => 3.2,
             4 => 0.9,
-            _ => 0.0,
+            6 => 1.2,
+            _ => 1.3,
         };
         10f32.powf(-(usual + caution_db) / 10.0)
     };
@@ -123,6 +124,20 @@ pub fn safest(channel: Channel) -> Coding {
         Channel::Silent => channel.beacon_bands(),
     };
     Coding { map: ToneMap::uniform(bands, 2), rate: Rate::Half, repeat: 8 }
+}
+
+/// One step slower, for when a frame drew no answer at all.
+pub fn gentler(coding: &Coding) -> Coding {
+    let most = coding.map.0.iter().copied().max().unwrap_or(0);
+    let mut c = *coding;
+    if most > 2 {
+        c.map.0.iter_mut().for_each(|b| *b = (*b).min(most - 2));
+    } else if c.rate != Rate::Half {
+        c.rate = Rate::Half;
+    } else {
+        c.repeat = (c.repeat * 2).min(8);
+    }
+    c
 }
 
 /// Predicts each carrier's signal quality.
