@@ -8,7 +8,7 @@ import { size, took, about } from './format.ts';
 import { Instruments } from './instruments.ts';
 import type { FromLink, ToLink } from './link.worker.ts';
 import { Mirror } from './mirror.ts';
-import { thumb, toFile } from './photo.ts';
+import { read, thumb, toFile } from './photo.ts';
 import { store as disk, type Item } from './store.ts';
 import { openStudio } from './studio.ts';
 import { Tray } from './tray.ts';
@@ -387,7 +387,7 @@ async function arrived(session: number, content: Uint8Array<ArrayBuffer>): Promi
   } else if (item.kind === 'file') {
     item.blob = new Blob([opened.parcel.body], { type: item.mime });
     if (item.mime.startsWith('image/')) {
-      pixels = await import('./photo.ts').then((p) => p.read(item.blob!)).catch(() => null);
+      pixels = await read(item.blob).catch(() => null);
     }
   }
   if (pixels) {
