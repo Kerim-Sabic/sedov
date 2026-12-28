@@ -1,0 +1,15 @@
+# Sedov is a Rust workspace with a Vite site in web/.
+# Build from the repository root so Cargo and the frontend can both see the workspace.
+[build]
+  base = "."
+  command = "rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && npm --prefix web ci --include=dev && RUSTUP_TOOLCHAIN=stable npm --prefix web run build"
+  publish = "web/dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# Revalidate service-worker updates; the worker manages the offline cache itself.
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
