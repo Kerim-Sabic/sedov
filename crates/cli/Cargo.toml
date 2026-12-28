@@ -1,0 +1,11 @@
+[package]
+name = "sedov-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "sedov"
+path = "src/main.rs"
+
+[dependencies]
+sedov-core = { path = "../core" }

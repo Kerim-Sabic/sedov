@@ -1,0 +1,743 @@
+//! Sound to packets.
+//!
+//! Everything the receiver needs to know about the room it learns from the
+//! frame itself. The beacon gives timing and a first picture of the echoes.
+//! The header, once decoded, is as good as a second beacon. After that every
+//! symbol, as far as it can be guessed, keeps the picture current while
+//! phones and people move. And once error correction has turned a group of
+//! symbols from guesses into facts, the receiver goes over them again.
+
+use super::detect::{Detector, Hit, WINDOW};
+use super::header::{self, Header, Kind};
+use super::room::{trust, Ffts, Heard, OnAir, Room, LEAD};
+use super::track::Track;
+use super::tx::{analyse, fill_symbol, packet_crc, pilot, ramp, synthesize, Beacon, Packer};
+use super::{
+    bits_to_bytes, interleaver, pilot_offset, pilot_quadrants, qam, scramble, Channel, Coding, ToneMap, BANDS,
+    BAND_CARRIERS, CARRIERS, FIRST_CARRIER, GUARD, N, PACKET, PILOT_STEP,
+};
+use crate::complex::C32;
+use crate::conv::Viterbi;
+use crate::dsp::Sinc;
+use crate::ldpc::INFO_BITS;
+use std::collections::VecDeque;
+use std::f32::consts::TAU;
+
+const LDPC_ITERATIONS: usize = 40;
+/// Times each symbol is guessed; every guess starts from a cleaner signal.
+const ROUNDS: usize = 2;
+/// Solver steps per symbol to keep the room model current.
+const LEARN_PASSES: usize = 5;
+/// Most times a group of packets is demodulated again with the help of what
+/// error correction made of it.
+const REPLAYS: usize = 3;
+/// Log-likelihood ratio of a bit that is known for certain.
+const CERTAIN: f32 = 40.0;
+/// Error, relative to the signal, that no model explains: carriers disturbing
+/// each other because the phones move within a symbol.
+const SELF_NOISE: f32 = 6e-4;
+
+/// What a frame revealed about the path between the phones.
+#[derive(Clone, Debug)]
+pub struct Report {
+    /// Power gain of each carrier.
+    pub gain: Vec<f32>,
+    /// Background noise on each carrier, for a signal of unit power.
+    pub noise: Vec<f32>,
+    /// Error in each sub-band that grows with the signal: echo, distortion
+    /// and motion, relative to the signal.
+    pub error: [f32; BANDS],
+    /// Average signal quality over the sub-bands in use.
+    pub snr_db: f32,
+    /// Difference between the two devices' clocks, plus Doppler.
+    pub drift_ppm: f32,
+    pub packets_ok: u32,
+    pub packets_lost: u32,
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// A frame announced itself.
+    Beacon { channel: Channel, score: f32 },
+    Header { channel: Channel, header: Header },
+    /// One more symbol was demodulated; see [`Receiver::view`].
+    Symbol,
+    Packet { session: u32, index: u32, data: Box<[u8; PACKET]> },
+    /// The frame is over. `end` is the 48 kHz sample index just after it.
+    Done { channel: Channel, header: Header, report: Box<Report>, end: u64 },
+    /// It sounded like a frame, but the header did not decode.
+    Lost { channel: Channel },
+}
+
+/// The latest demodulated symbol, for display.
+pub struct View {
+    pub points: Vec<C32>,
+    pub map: ToneMap,
+    pub symbol: usize,
+    pub snr_db: [f32; BANDS],
+    /// The room's impulse response, first arrival at sample 40.
+    pub echo: Vec<f32>,
+}
+
+/// What the receiver believes about the path between the phones.
+#[derive(Clone)]
+struct Link {
+    room: Room,
+    /// Waveform of the previous symbol, as far as it is known.
+    previous: Vec<f32>,
+    /// Background noise power per carrier.
+    floor: Vec<f32>,
+    /// Error relative to the signal, all sub-bands together.
+    error: f32,
+    /// How far each sub-band is from that average, noise included.
+    uneven: [f32; BANDS],
+}
+
+/// Where a symbol keeps its bits and pilots.
+struct Layout {
+    map: ToneMap,
+    amp: f32,
+    active: Vec<usize>,
+    quads: [u8; CARRIERS],
+    offset: usize,
+}
+
+/// A data symbol whose packets are not complete yet.
+struct Pending {
+    symbol: usize,
+    seen: Vec<C32>,
+    /// The link just before it.
+    link: Link,
+}
+
+enum Stage {
+    Sounding,
+    Header,
+    Data,
+}
+
+struct Frame {
+    hit: Hit,
+    /// Input position at which the detector reported the beacon.
+    noticed: u64,
+    stage: Stage,
+    /// Next symbol to demodulate, counted from the header.
+    symbol: usize,
+    track: Track,
+    link: Option<Link>,
+    /// What the carriers held just before the beacon.
+    quiet: Vec<C32>,
+    /// Where the beacon and header symbols were, for a second look once the
+    /// header's content is known.
+    centres: Vec<f64>,
+    header: Option<Header>,
+    pending: VecDeque<Pending>,
+    /// Soft bits of the header, or of all pending symbols.
+    soft: Vec<f32>,
+    /// What error correction made of the same bits; zero where it has no say yet.
+    sure: Vec<f32>,
+    /// Where the current group of packets starts in them.
+    at: usize,
+    groups: VecDeque<usize>,
+    next_index: u32,
+    ok: u32,
+    lost: u32,
+    snr_sum: f32,
+    /// Sum over symbols of each sub-band's error, and how many there were.
+    errors: ([f32; BANDS], f32),
+}
+
+pub struct Receiver {
+    ffts: Ffts,
+    sinc: Sinc,
+    packer: Packer,
+    viterbi: Viterbi,
+    demapper: qam::Demapper,
+    detector: Detector,
+    beacons: [Beacon; 2],
+    /// Recent input; `buf[0]` is sample number `base`.
+    buf: Vec<f32>,
+    base: u64,
+    scan_at: u64,
+    /// Start of the latest frame, so its beacon is not mistaken for a new one.
+    last_start: u64,
+    frame: Option<Box<Frame>>,
+    events: VecDeque<Event>,
+    view: View,
+}
+
+impl Default for Receiver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Receiver {
+    pub fn new() -> Self {
+        let ffts = Ffts::new();
+        let beacons = Channel::ALL.map(|c| Beacon::new(&ffts.one, c));
+        Receiver {
+            detector: Detector::new(&beacons),
+            beacons,
+            ffts,
+            // Signal ends at 20 kHz and images start at 28, so a short kernel does.
+            sinc: Sinc::new(24, 256, 1.0, 6.0),
+            packer: Packer::new(),
+            viterbi: Viterbi::new(),
+            demapper: qam::Demapper::new(),
+            buf: Vec::new(),
+            base: 0,
+            scan_at: 0,
+            last_start: u64::MAX,
+            frame: None,
+            events: VecDeque::new(),
+            view: View {
+                points: vec![C32::ZERO; CARRIERS],
+                map: ToneMap::EMPTY,
+                symbol: 0,
+                snr_db: [0.0; BANDS],
+                echo: vec![0.0; N],
+            },
+        }
+    }
+
+    /// Feed microphone samples at 48 kHz, in chunks of any size.
+    pub fn push(&mut self, samples: &[f32]) {
+        self.buf.extend(samples.iter().map(|v| if v.is_finite() { *v } else { 0.0 }));
+        while self.advance() {}
+        // Keep enough history to go back to the start of a frame just noticed,
+        // and to look at its beacon again.
+        let keep = match &self.frame {
+            Some(f) if matches!(f.stage, Stage::Sounding | Stage::Header) => self.scan_at.min(f.hit.start),
+            Some(f) => self.scan_at.min(f.track.centre as u64),
+            None => self.scan_at,
+        };
+        let drop = keep.saturating_sub(self.base + 3 * N as u64) as usize;
+        if drop > 4 * N {
+            self.buf.drain(..drop);
+            self.base += drop as u64;
+        }
+    }
+
+    pub fn poll(&mut self) -> Option<Event> {
+        self.events.pop_front()
+    }
+
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+
+    /// Samples received so far.
+    pub fn position(&self) -> u64 {
+        self.base + self.buf.len() as u64
+    }
+
+    /// Whether a frame is being received right now.
+    pub fn busy(&self) -> bool {
+        self.frame.is_some()
+    }
+
+    /// Do the piece of work that needs the least further input. Going strictly
+    /// by sample position makes the result independent of chunk sizes.
+    fn advance(&mut self) -> bool {
+        let end = self.position();
+        let scan_needs = self.scan_at + WINDOW as u64;
+        let frame_needs = self.frame.as_ref().map_or(u64::MAX, |f| match f.stage {
+            // One more scan may find that a neighbouring peak was the real one.
+            Stage::Sounding => (f.hit.start + (N + 2 * GUARD) as u64).max(f.noticed + N as u64 + 1),
+            _ => f.track.centre as u64 + N as u64 / 2 + 40,
+        });
+        if end < scan_needs.min(frame_needs) {
+            return false;
+        }
+        if frame_needs <= scan_needs {
+            if let Some(mut f) = self.frame.take() {
+                if self.step_frame(&mut f) {
+                    self.frame = Some(f);
+                }
+            }
+        } else {
+            let at = (self.scan_at - self.base) as usize;
+            let hit = self.detector.scan(self.scan_at, &self.buf[at..at + WINDOW]);
+            self.scan_at += N as u64;
+            if let Some(hit) = hit {
+                self.consider(hit);
+            }
+        }
+        true
+    }
+
+    fn consider(&mut self, hit: Hit) {
+        if hit.start < self.base + (2 * GUARD) as u64 {
+            return;
+        }
+        let same = hit.start.abs_diff(self.last_start) < N as u64;
+        match &self.frame {
+            // Two views of the same beacon: keep the stronger while there is time.
+            Some(f) if same => {
+                if !matches!(f.stage, Stage::Sounding) || hit.score <= f.hit.score {
+                    return;
+                }
+            }
+            None if same => return,
+            // Data can resemble a beacon by chance, but not very well.
+            Some(f) if matches!(f.stage, Stage::Data) && hit.score < 40.0 => return,
+            _ => {}
+        }
+        self.last_start = hit.start;
+        self.events.push_back(Event::Beacon { channel: hit.channel, score: hit.score });
+        self.frame = Some(Box::new(Frame {
+            hit,
+            noticed: self.scan_at + (WINDOW - N) as u64,
+            stage: Stage::Sounding,
+            symbol: 0,
+            track: Track::new(hit.start as f64),
+            link: None,
+            quiet: Vec::new(),
+            centres: Vec::new(),
+            header: None,
+            pending: VecDeque::new(),
+            soft: Vec::new(),
+            sure: Vec::new(),
+            at: 0,
+            groups: VecDeque::new(),
+            next_index: 0,
+            ok: 0,
+            lost: 0,
+            snr_sum: 0.0,
+            errors: ([0.0; BANDS], 0.0),
+        }));
+    }
+
+    /// Returns false when the frame is finished.
+    fn step_frame(&mut self, f: &mut Frame) -> bool {
+        match f.stage {
+            Stage::Sounding => {
+                self.sound(f);
+                f.stage = Stage::Header;
+                true
+            }
+            Stage::Header => self.read_header(f),
+            Stage::Data => {
+                let Some(h) = f.header else { return false };
+                self.demodulate(f, &h.coding.map);
+                self.decode_groups(f, &h);
+                if f.groups.is_empty() {
+                    self.finish(f);
+                    return false;
+                }
+                true
+            }
+        }
+    }
+
+    /// Carrier amplitudes seen through the FFT window around `centre`.
+    fn observe(&self, centre: f64, step: f64) -> Vec<C32> {
+        let back = self.sinc.reach_back();
+        let origin = centre - step * N as f64 / 2.0 - self.base as f64;
+        let window: Vec<f32> = (0..N)
+            .map(|i| {
+                let p = origin + i as f64 * step;
+                let k = p.floor();
+                let at = k as isize - back as isize;
+                if at >= 0 && at as usize + self.sinc.taps() <= self.buf.len() {
+                    self.sinc.read(&self.buf[at as usize..], p - k)
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        analyse(&self.ffts.one, &window)
+    }
+
+    /// Learn timing, echoes and noise from the beacon.
+    fn sound(&mut self, f: &mut Frame) {
+        let beacon = &self.beacons[f.hit.channel as usize];
+        let ramp = ramp(f.hit.channel);
+        // The detector found the strongest path. Start early enough to catch
+        // whatever arrives before it, then move to where that begins.
+        let mut start = f.hit.start as f64 - (GUARD - LEAD) as f64;
+        let half = N as f64 / 2.0;
+        f.quiet = self.observe(start - (GUARD + 64) as f64 - half, 1.0);
+        let look = |start: f64| Room::sound(&self.ffts, beacon, &self.observe(start + half, 1.0), &f.quiet, &ramp);
+        let (room, _) = look(start);
+        start += room.first_arrival() as f64 - LEAD as f64;
+        let (room, floor) = look(start);
+        self.view.echo.copy_from_slice(room.taps());
+        f.track = Track::new(start);
+        f.centres.push(f.track.centre);
+        f.track.next();
+        f.link = Some(Link { room, previous: beacon.wave.clone(), floor, error: 0.1, uneven: [1.0; BANDS] });
+    }
+
+    /// Demodulate one symbol and append its soft bits to `f.soft`.
+    fn demodulate(&mut self, f: &mut Frame, map: &ToneMap) {
+        let Some(mut link) = f.link.take() else { return };
+        let channel = f.hit.channel;
+        let layout = Layout::new(f.symbol, map);
+        let seen = self.align(&mut f.track, &link, channel, &layout);
+        match f.stage {
+            Stage::Data => f.pending.push_back(Pending { symbol: f.symbol, seen: seen.clone(), link: link.clone() }),
+            _ => f.centres.push(f.track.centre),
+        }
+        let (points, precision) = self.equalise(&mut link, channel, &layout, &seen, None, &mut f.soft);
+        f.sure.resize(f.soft.len(), 0.0);
+
+        let mut quality = [0.0f32; BANDS];
+        layout.active.iter().for_each(|&c| quality[c / BAND_CARRIERS] += precision[c] / BAND_CARRIERS as f32);
+        self.view = View {
+            points,
+            map: *map,
+            symbol: f.symbol,
+            snr_db: quality.map(|q| if q > 0.0 { 10.0 * q.max(1e-6).log10() } else { 0.0 }),
+            echo: link.room.taps().to_vec(),
+        };
+        let used = map.0.iter().filter(|&&b| b > 0).count().max(1) as f32;
+        f.snr_sum += self.view.snr_db.iter().sum::<f32>() / used;
+        f.errors.0.iter_mut().zip(link.uneven).for_each(|(e, u)| *e += u * link.error);
+        f.errors.1 += 1.0;
+
+        f.link = Some(link);
+        f.track.next();
+        f.symbol += 1;
+        self.events.push_back(Event::Symbol);
+    }
+
+    /// Find where exactly the symbol is, and return what its window holds.
+    fn align(&self, track: &mut Track, link: &Link, channel: Channel, layout: &Layout) -> Vec<C32> {
+        let spill = self.spill(link, channel);
+        let strength = band_power(&link.room.h);
+        let seen = self.observe(track.centre, track.step());
+        let slip: Vec<(f32, C32, f32)> = layout
+            .active
+            .iter()
+            .filter(|&&c| layout.is_pilot(c))
+            .map(|&c| {
+                let x = link.room.h[c] * layout.pilot(c);
+                let noise = link.noise(c, layout.amp * layout.amp * strength[c / BAND_CARRIERS]);
+                let omega = TAU * (FIRST_CARRIER + c) as f32 / N as f32;
+                (omega, ((seen[c] - spill[c]) * x.conj()).scale(1.0 / noise), x.norm_sqr() / noise)
+            })
+            .collect();
+        if track.correct(&slip) {
+            self.observe(track.centre, track.step())
+        } else {
+            seen
+        }
+    }
+
+    /// What the previous symbol leaves ringing in the current window.
+    fn spill(&self, link: &Link, channel: Channel) -> Vec<C32> {
+        link.room.expect(&self.ffts, &OnAir::new(&self.ffts, &link.previous, &vec![0.0; N], &ramp(channel)))
+    }
+
+    /// Turn one window into soft bits, appended to `soft`, and learn from it
+    /// what has changed in the room. `hints` are what error correction already
+    /// made of the same bits. Returns the demodulated points and how precise
+    /// each is, as one over its noise power.
+    fn equalise(
+        &self,
+        link: &mut Link,
+        channel: Channel,
+        layout: &Layout,
+        seen: &[C32],
+        hints: Option<&[f32]>,
+        soft: &mut Vec<f32>,
+    ) -> (Vec<C32>, Vec<f32>) {
+        let ramp = ramp(channel);
+        let h: Vec<C32> = link.room.h.iter().map(|h| h.scale(layout.amp)).collect();
+        let strength = band_power(&h);
+        let mut points = vec![C32::ZERO; CARRIERS];
+        let mut precision = vec![0.0f32; CARRIERS];
+        let mut sent = vec![C32::ZERO; CARRIERS];
+        let mut unsure = vec![0.0f32; CARRIERS];
+
+        // Alternate between guessing the symbol and removing the smear that
+        // guess implies. Each round starts from a cleaner signal.
+        let mut smear = self.spill(link, channel);
+        let mut guess = None;
+        for _ in 0..ROUNDS {
+            if let Some((_, air)) = &guess {
+                smear = link.room.smear(&self.ffts, air, &sent);
+            }
+            let miss = |c: usize| (seen[c] - smear[c] - link.room.h[c] * layout.pilot(c)).norm_sqr();
+            let misses = layout.active.iter().filter(|&&c| layout.is_pilot(c)).map(|&c| miss(c)).collect();
+            link.judge(layout, &strength, misses);
+            let mut bit = 0;
+            for &c in &layout.active {
+                let b = c / BAND_CARRIERS;
+                let signal = h[c].norm_sqr().max(1e-20);
+                precision[c] = signal / (link.noise(c, strength[b]) * link.uneven[b]);
+                points[c] = ((seen[c] - smear[c]) * h[c].conj()).scale(1.0 / signal);
+                (sent[c], unsure[c]) = if layout.is_pilot(c) {
+                    (layout.pilot(c), 0.0)
+                } else {
+                    let bits = layout.map.0[b] as usize;
+                    let hints = hints.map(|h| &h[bit..bit + bits]);
+                    bit += bits;
+                    let (mean, variance) = self.demapper.expect(points[c], bits, precision[c], hints);
+                    (mean.scale(layout.amp), variance)
+                };
+            }
+            let wave = synthesize(&self.ffts.one, &sent);
+            let air = OnAir::new(&self.ffts, &link.previous, &wave, &ramp);
+            guess = Some((wave, air));
+        }
+        for &c in layout.active.iter().filter(|&&c| !layout.is_pilot(c)) {
+            self.demapper.soft(points[c], layout.map.0[c / BAND_CARRIERS] as usize, precision[c], soft);
+        }
+
+        let trust: Vec<f32> = (0..CARRIERS)
+            .map(|c| {
+                let b = c / BAND_CARRIERS;
+                // A wrong guess is off by one step, not at random, so it still
+                // says something: count only part of its variance as noise.
+                let doubt = SELF_NOISE * strength[b] + 0.3 * unsure[c] * h[c].norm_sqr();
+                if link.floor[c] > 0.0 { 1.0 / (link.floor[c] * link.uneven[b] + doubt) } else { 0.0 }
+            })
+            .collect();
+        if let Some((wave, air)) = guess {
+            link.room.learn(&self.ffts, Heard { air: &air, seen, trust: &trust }, LEARN_PASSES);
+            link.previous = wave;
+        }
+        (points, precision)
+    }
+
+    fn read_header(&mut self, f: &mut Frame) -> bool {
+        let channel = f.hit.channel;
+        let map = ToneMap::uniform(channel.header_bands(), 2);
+        self.demodulate(f, &map);
+        if f.symbol < channel.header_symbols() {
+            return true;
+        }
+        debug_assert_eq!(f.soft.len(), header::cells(channel));
+        let Some(h) = Header::decode(&f.soft, &self.viterbi) else {
+            self.events.push_back(Event::Lost { channel });
+            return false;
+        };
+        f.soft.clear();
+        f.sure.clear();
+        f.header = Some(h);
+        f.next_index = h.first;
+        self.events.push_back(Event::Header { channel, header: h });
+        if h.kind == Kind::Reply {
+            self.finish(f);
+            return false;
+        }
+        f.groups = h.coding.groups(h.count as usize).into();
+        f.stage = Stage::Data;
+        self.look_again(f, &h, &map);
+        true
+    }
+
+    /// Now that the header is known for certain, and the clocks' difference is
+    /// known too, measure the room once more from everything so far.
+    fn look_again(&self, f: &mut Frame, h: &Header, map: &ToneMap) {
+        let Some(link) = &mut f.link else { return };
+        let beacon = &self.beacons[f.hit.channel as usize];
+        let ramp = ramp(f.hit.channel);
+        let mut waves = vec![vec![0.0; N], beacon.wave.clone()];
+        for (i, bits) in h.encode(f.hit.channel).chunks_exact(map.bits_per_symbol()).enumerate() {
+            waves.push(synthesize(&self.ffts.one, &fill_symbol(i, map, bits)));
+        }
+        let airs: Vec<OnAir> = waves.windows(2).map(|w| OnAir::new(&self.ffts, &w[0], &w[1], &ramp)).collect();
+        let seen: Vec<Vec<C32>> = f.centres.iter().map(|&c| self.observe(c, f.track.step())).collect();
+        for passes in [5, 6] {
+            let mut level = link.room.floor(&self.ffts, beacon, &airs[0], &seen[0], &f.quiet);
+            let strength = band_power(&link.room.h);
+            for (c, n) in level.iter_mut().enumerate().filter(|(_, n)| **n > 0.0) {
+                *n += SELF_NOISE * beacon.power() * strength[c / BAND_CARRIERS];
+            }
+            let trust = trust(&level);
+            let heard: Vec<Heard> =
+                airs.iter().zip(&seen).map(|(air, seen)| Heard { air, seen, trust: &trust }).collect();
+            link.room.relearn(&self.ffts, &heard, passes);
+        }
+        link.floor = link.room.floor(&self.ffts, beacon, &airs[0], &seen[0], &f.quiet);
+        link.previous = waves.pop().unwrap_or_default();
+    }
+
+    /// Decode every group of packets whose symbols have all arrived.
+    fn decode_groups(&mut self, f: &mut Frame, h: &Header) {
+        let coding = &h.coding;
+        let symbols = f.hit.channel.header_symbols() + coding.symbols(h.count as usize);
+        while let Some(&size) = f.groups.front() {
+            let len = size * coding.packet_bits();
+            let last = f.groups.len() == 1;
+            if f.soft.len() < f.at + len || last && f.symbol < symbols {
+                return;
+            }
+            f.groups.pop_front();
+            // The last group is followed by copies of itself up to the symbol's end.
+            let span = f.at..if last { f.soft.len() } else { f.at + len };
+            let order = interleaver(len);
+            let place = |i: usize| order[(i - span.start) % len] as usize;
+
+            let mut packets: Vec<Option<Box<[u8; PACKET]>>> = vec![None; size];
+            let mut belief = vec![0.0f32; len];
+            for round in 0..=REPLAYS {
+                let known = packets.iter().flatten().count();
+                let mut bits = vec![0.0f32; len];
+                span.clone().for_each(|i| bits[place(i)] += f.soft[i]);
+                let words = bits.chunks_exact(coding.packet_bits()).zip(belief.chunks_exact_mut(coding.packet_bits()));
+                for (w, (word, belief)) in words.enumerate().filter(|(w, _)| packets[*w].is_none()).collect::<Vec<_>>() {
+                    packets[w] = self.decode_packet(coding, h.session, f.next_index + w as u32, word, belief);
+                }
+                let good = packets.iter().flatten().count();
+                span.clone().for_each(|i| f.sure[i] = belief[place(i)]);
+
+                // Go over the symbols again with what is known now: to rescue the
+                // packets that failed, and to leave the room model in good shape.
+                let complete = good == size;
+                if complete && last || round == REPLAYS || round > 0 && good == known {
+                    break;
+                }
+                self.replay(f, coding);
+                if complete {
+                    break;
+                }
+            }
+
+            for data in packets {
+                match data {
+                    Some(data) => {
+                        f.ok += 1;
+                        self.events.push_back(Event::Packet { session: h.session, index: f.next_index, data });
+                    }
+                    None => f.lost += 1,
+                }
+                f.next_index += 1;
+            }
+            // Symbols that belong entirely to finished groups are not needed any more.
+            let per_symbol = coding.map.bits_per_symbol();
+            let finished = (f.at + len) / per_symbol;
+            f.at = f.at + len - finished * per_symbol;
+            f.pending.drain(..finished.min(f.pending.len()));
+            f.soft.drain(..(finished * per_symbol).min(f.soft.len()));
+            f.sure.drain(..(finished * per_symbol).min(f.sure.len()));
+        }
+    }
+
+    /// Demodulate all pending symbols again, helped by `f.sure`.
+    fn replay(&self, f: &mut Frame, coding: &Coding) {
+        let per_symbol = coding.map.bits_per_symbol();
+        let Some(mut link) = f.pending.front().map(|p| p.link.clone()) else { return };
+        f.soft.clear();
+        for (p, hints) in f.pending.iter_mut().zip(f.sure.chunks_exact(per_symbol)) {
+            p.link = link.clone();
+            let layout = Layout::new(p.symbol, &coding.map);
+            self.equalise(&mut link, f.hit.channel, &layout, &p.seen, Some(hints), &mut f.soft);
+        }
+        f.link = Some(link);
+    }
+
+    /// `word` holds the packet's soft bits, repeats one after the other.
+    /// `belief` receives what the decoder makes of each.
+    fn decode_packet(
+        &self,
+        coding: &Coding,
+        session: u32,
+        index: u32,
+        word: &[f32],
+        belief: &mut [f32],
+    ) -> Option<Box<[u8; PACKET]>> {
+        let n = coding.rate.coded_bits();
+        let mut llr = vec![0.0f32; n];
+        for copy in word.chunks_exact(n) {
+            llr.iter_mut().zip(copy).for_each(|(l, c)| *l += c);
+        }
+        let decoded = self.packer.code(coding.rate).decode(&llr, LDPC_ITERATIONS);
+        let mut bits = decoded.bits[..INFO_BITS].to_vec();
+        scramble(&mut bits, index);
+        let bytes = bits_to_bytes(&bits);
+        let (data, crc) = bytes.split_at(PACKET);
+        let ok = packet_crc(session, index, data).to_be_bytes() == crc;
+        for (b, (bit, llr)) in belief.iter_mut().zip(decoded.bits.iter().zip(&decoded.llr).cycle()) {
+            *b = match (ok, bit) {
+                (true, 0) => CERTAIN,
+                (true, _) => -CERTAIN,
+                // It failed, so it is not to be taken at its word.
+                _ => 0.5 * llr,
+            };
+        }
+        data.to_vec().into_boxed_slice().try_into().ok().filter(|_| ok)
+    }
+
+    fn finish(&mut self, f: &mut Frame) {
+        let (Some(header), Some(link)) = (f.header, &f.link) else { return };
+        let report = Report {
+            gain: link.room.h.iter().map(|h| h.norm_sqr()).collect(),
+            noise: link.floor.clone(),
+            error: f.errors.0.map(|e| e / f.errors.1.max(1.0)),
+            snr_db: f.snr_sum / f.symbol.max(1) as f32,
+            drift_ppm: -f.track.drift_ppm() as f32,
+            packets_ok: f.ok,
+            packets_lost: f.lost,
+        };
+        // `centre` is already that of the symbol after the last one.
+        let end = (f.track.centre - (N / 2 + GUARD) as f64).max(0.0) as u64;
+        self.events.push_back(Event::Done { channel: f.hit.channel, header, report: Box::new(report), end });
+    }
+}
+
+impl Link {
+    /// Expected noise on a carrier in a sub-band of the given signal power.
+    fn noise(&self, c: usize, strength: f32) -> f32 {
+        self.floor[c] + self.error * strength + 1e-20
+    }
+
+    /// Estimate errors from how far the pilots are off. `miss` is a pilot's
+    /// squared error.
+    fn judge(&mut self, layout: &Layout, strength: &[f32; BANDS], miss: Vec<f32>) {
+        // One figure for the error that grows with the signal ...
+        let (mut sum, mut weight) = (4.0 * self.error, 4.0);
+        let pilots = || layout.active.iter().copied().filter(|&c| layout.is_pilot(c)).zip(&miss);
+        for (c, miss) in pilots() {
+            let signal = strength[c / BAND_CARRIERS];
+            let w = signal / (signal + self.floor[c]);
+            sum += w * (miss - self.floor[c]) / signal.max(1e-20);
+            weight += w;
+        }
+        self.error = (sum / weight).max(SELF_NOISE);
+        // ... and how each part of the spectrum differs from it.
+        let mut ratio = [(0.0f32, 0.0f32); BANDS];
+        for (c, miss) in pilots() {
+            let r = &mut ratio[c / BAND_CARRIERS];
+            r.0 += miss / self.noise(c, strength[c / BAND_CARRIERS]);
+            r.1 += 1.0;
+        }
+        for b in 0..BANDS {
+            let near = b.saturating_sub(1)..(b + 2).min(BANDS);
+            let (sum, count) = ratio[near].iter().fold((0.0, 0.0), |a, r| (a.0 + r.0, a.1 + r.1));
+            self.uneven[b] = (sum + 5.0) / (count + 5.0);
+        }
+    }
+}
+
+impl Layout {
+    fn new(symbol: usize, map: &ToneMap) -> Self {
+        Layout {
+            map: *map,
+            amp: map.amplitude(),
+            active: (0..CARRIERS).filter(|c| map.0[c / BAND_CARRIERS] > 0).collect(),
+            quads: pilot_quadrants(symbol),
+            offset: pilot_offset(symbol),
+        }
+    }
+
+    fn is_pilot(&self, c: usize) -> bool {
+        c % PILOT_STEP == self.offset
+    }
+
+    /// The pilot that carrier `c` carries.
+    fn pilot(&self, c: usize) -> C32 {
+        pilot(self.quads[c]).scale(self.amp)
+    }
+}
+
+/// Average power of each sub-band's carriers.
+fn band_power(h: &[C32]) -> [f32; BANDS] {
+    std::array::from_fn(|b| {
+        h[b * BAND_CARRIERS..][..BAND_CARRIERS].iter().map(|h| h.norm_sqr()).sum::<f32>() / BAND_CARRIERS as f32
+    })
+}

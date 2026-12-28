@@ -1,0 +1,9 @@
+[package]
+name = "sedov-core"
+description = "Acoustic modem, error correction and transfer protocol behind Sedov"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
