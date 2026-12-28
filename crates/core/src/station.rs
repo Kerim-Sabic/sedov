@@ -474,10 +474,14 @@ impl Station {
             rx::Event::Header { channel, header } => match header.kind {
                 Kind::Data => self.begin(channel, &header),
                 Kind::Reply => self.answered(&header),
-                Kind::Stop => self.incoming.retain(|i| i.0 != header.session || {
-                    self.events.push_back(Event::Stalled { session: header.session });
-                    false
-                }),
+                Kind::Stop => {
+                    // Keep what is here: it may go on later.
+                    if let Some((_, i)) = self.incoming.iter_mut().find(|i| i.0 == header.session) {
+                        i.nag_at = f64::INFINITY;
+                        self.answer = None;
+                        self.events.push_back(Event::Stalled { session: header.session });
+                    }
+                }
             },
             rx::Event::Packet { session, index, data } => self.packet(session, index, &data),
             rx::Event::Done { channel, header, report, .. } if header.kind == Kind::Data => {

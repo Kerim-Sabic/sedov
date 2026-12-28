@@ -68,8 +68,8 @@ pub fn choose(report: &Report, used: &Coding, channel: Channel, caution_db: f32)
     // forgive less. Found by simulation.
     let margin = |bits: u8| {
         let usual = match bits {
-            2 => 3.2,
-            4 => 0.9,
+            2 => 3.6,
+            4 => 1.8,
             6 => 1.2,
             _ => 1.3,
         };

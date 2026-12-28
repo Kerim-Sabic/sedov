@@ -287,6 +287,19 @@ impl Conversation {
         }
     }
 
+    /// Cut off what a phone is playing. What is already in the air stays.
+    pub fn hush(&mut self, who: usize) {
+        if self.playing[who].take().is_some() {
+            self.ears[1 - who].truncate((0.05 * SAMPLE_RATE) as usize);
+            self.phones[who].played(self.now);
+        }
+    }
+
+    /// Cover a phone's microphone for as long as it says in `deaf_for`.
+    pub fn make_deaf(&mut self, who: usize) {
+        self.deaf_until[who] = self.now + self.deaf_for[who];
+    }
+
     /// Let 20 ms pass and collect what happened on each phone.
     pub fn step(&mut self) -> [Vec<Event>; 2] {
         const STEP: usize = 960;
