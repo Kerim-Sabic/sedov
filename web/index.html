@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <title>Sedov: files by sound</title>
+    <meta name="description" content="Send files, photos and messages from phone to phone by sound. No internet, no pairing, no account." />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0a0c0d" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#e6e7e2" media="(prefers-color-scheme: light)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Sedov" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <div id="app" data-power="off" data-mood="off">
+      <header>
+        <h1 class="mark" aria-label="Sedov">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><use href="#mark" /></svg>
+          <span>Sedov</span>
+        </h1>
+        <div class="tools">
+          <button id="invite" class="tool" type="button" aria-label="Open Sedov on another phone"><svg><use href="#i-qr" /></svg></button>
+          <button id="options" class="tool" type="button" aria-label="Settings"><svg><use href="#i-dials" /></svg></button>
+        </div>
+      </header>
+
+      <section class="stage" aria-label="Sound">
+        <button id="mirror" class="mirror" type="button">
+          <canvas id="glass" aria-hidden="true"></canvas>
+          <canvas id="bezel" aria-hidden="true"></canvas>
+          <span id="call" class="call">Tap to start</span>
+        </button>
+        <div class="status">
+          <p id="headline" class="headline" role="status"></p>
+          <p id="detail" class="detail"></p>
+          <div id="choices" class="choices"></div>
+        </div>
+        <div id="instruments" class="instruments" hidden></div>
+      </section>
+
+      <section id="feed" class="feed" aria-label="Sent and received"></section>
+
+      <form id="composer" class="composer">
+        <div id="tray" class="tray" hidden></div>
+        <fieldset class="modes">
+          <legend class="unseen">Who should hear it</legend>
+          <label><input type="radio" name="mode" value="one" checked /><span>One phone</span></label>
+          <label><input type="radio" name="mode" value="all" /><span>Everyone near</span></label>
+          <label><input type="radio" name="mode" value="silent" /><span>Silently</span></label>
+        </fieldset>
+        <div class="line">
+          <button id="attach" class="round" type="button" aria-label="Add photos or files"><svg><use href="#i-plus" /></svg></button>
+          <textarea id="text" rows="1" placeholder="Message, link, anything" aria-label="Message" autocomplete="off"></textarea>
+          <button id="send" class="round send" type="submit" aria-label="Send"><svg><use href="#i-up" /></svg></button>
+        </div>
+        <input id="files" type="file" multiple hidden />
+      </form>
+    </div>
+
+    <dialog id="invite-sheet" class="sheet" aria-labelledby="invite-title">
+      <h2 id="invite-title">Open it on the other phone</h2>
+      <p>Both phones need Sedov open. The first visit loads it from the internet; from then on it works without.</p>
+      <div id="qr" class="qr"></div>
+      <p id="link" class="link"></p>
+      <div class="actions">
+        <button id="share-link" type="button" class="solid">Share link</button>
+        <button type="button" class="quiet" data-close>Close</button>
+      </div>
+    </dialog>
+
+    <dialog id="options-sheet" class="sheet" aria-labelledby="options-title">
+      <h2 id="options-title">Settings</h2>
+      <p id="offline" class="note"></p>
+      <label class="switch" id="ears-row"><span><b>Pause the microphone while sending</b><small>iPhones play louder that way. Android phones do not need it.</small></span><input id="ears" type="checkbox" /></label>
+      <label class="switch"><span><b>Keep the screen on</b><small>While Sedov is listening.</small></span><input id="awake" type="checkbox" checked /></label>
+      <div class="actions column">
+        <button id="install" type="button" class="solid" hidden>Install as an app</button>
+        <p id="install-hint" class="note" hidden>To install it, use the Share button of Safari, then “Add to Home Screen”.</p>
+        <button id="clear" type="button" class="quiet">Delete everything sent and received</button>
+        <button type="button" class="quiet" data-close>Close</button>
+      </div>
+      <p class="note">Nothing leaves this phone except as sound. <a href="https://github.com/Kerim-Sabic/sedov" target="_blank" rel="noopener">Source code</a></p>
+    </dialog>
+
+    <dialog id="viewer" class="viewer" aria-label="Picture">
+      <img id="viewed" alt="" />
+      <div class="actions">
+        <button id="view-save" type="button" class="solid">Save</button>
+        <button id="view-share" type="button" class="quiet">Share</button>
+        <button type="button" class="quiet" data-close>Close</button>
+      </div>
+    </dialog>
+
+    <svg style="position: absolute; width: 0; height: 0" aria-hidden="true">
+      <defs>
+        <symbol id="mark" viewBox="0 0 32 32"><g fill="none" stroke="currentColor"><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none" /><path d="M16 8.6a7.4 7.4 0 0 1 0 14.8" stroke-width="2.6" /><path d="M16 5a11 11 0 0 1 0 22" stroke-width="1.9" /><path d="M16 2.4a13.6 13.6 0 0 1 0 27.2" stroke-width="1.2" /></g></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+        <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></symbol>
+        <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" /></symbol>
+        <symbol id="i-qr" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM20 14v2M18 18h2v2M14 20v-2" /></symbol>
+        <symbol id="i-dials" viewBox="0 0 24 24"><path d="M4 8h8M18 8h2M4 16h2M12 16h8" /><circle cx="15" cy="8" r="2.6" /><circle cx="9" cy="16" r="2.6" /></symbol>
+        <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></symbol>
+        <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" /></symbol>
+        <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4M8 7.5L12 3.5l4 4M6 12v8h12v-8" /></symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 5.5v-1h-11v11h1" /></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7" /></symbol>
+        <symbol id="i-again" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.3-5.2M19 4v4h-4" /></symbol>
+        <symbol id="i-in" viewBox="0 0 24 24"><path d="M17 7L7 17M7 9v8h8" /></symbol>
+        <symbol id="i-out" viewBox="0 0 24 24"><path d="M7 17L17 7M9 7h8v8" /></symbol>
+        <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4" /></symbol>
+      </defs>
+    </svg>
+  </body>
+</html>

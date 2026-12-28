@@ -63,10 +63,10 @@ fn a_file_arrives_whole_and_shows_up_early() {
     let start = talk.now;
     while talk.now - start < 40.0 && glimpse.is_none() {
         talk.step();
-        glimpse = talk.phones[1].start_of(session, 500);
+        glimpse = talk.phones[1].start_of(session).filter(|g| g.len() >= 500);
     }
     assert!(talk.now - start < 1.6);
-    assert_eq!(glimpse.unwrap(), content[..500]);
+    assert!(content.starts_with(&glimpse.unwrap()));
     let log = run(&mut talk, 40.0, delivered);
     assert_eq!(received(&log, 1).expect("nothing arrived").1, &content);
 }

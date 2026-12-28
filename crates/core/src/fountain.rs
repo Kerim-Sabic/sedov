@@ -204,15 +204,9 @@ impl Decoder {
         (self.next, last.unwrap_or(1))
     }
 
-    /// The first `len` bytes of the content, if they have arrived.
-    pub fn start(&self, len: usize) -> Option<Vec<u8>> {
-        let blocks = len.div_ceil(PACKET).min(self.count());
-        let mut out: Vec<u8> = Vec::with_capacity(blocks * PACKET);
-        for b in &self.blocks[..blocks] {
-            out.extend_from_slice(b.as_ref()?);
-        }
-        out.truncate(len);
-        Some(out)
+    /// The content from its beginning up to the first gap.
+    pub fn start(&self) -> Vec<u8> {
+        self.blocks.iter().map_while(|b| b.as_ref()).flatten().copied().collect()
     }
 
     /// Solve for a part's missing blocks, given at least as many repair packets.
@@ -293,7 +287,7 @@ mod tests {
                 index += 1;
                 assert!(index < 100_000);
             }
-            assert_eq!(d.start(len).unwrap(), data);
+            assert_eq!(d.start()[..len], data);
             assert!(useful <= e.count() + 3, "{useful} packets for {} blocks", e.count());
         }
     }
@@ -317,7 +311,7 @@ mod tests {
             rounds += 1;
             assert!(rounds < 9);
         }
-        assert_eq!(d.start(data.len()).unwrap(), data);
+        assert_eq!(d.start()[..data.len()], data);
         assert_eq!(d.request().1, 0);
     }
 }

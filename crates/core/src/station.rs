@@ -196,7 +196,7 @@ impl Station {
         }
     }
 
-    /// Takes effect with the next thing sent.
+    /// Channel and audience change with the next thing sent, `deaf_for` at once.
     pub fn configure(&mut self, setup: Setup) {
         self.setup = setup;
     }
@@ -213,6 +213,11 @@ impl Station {
     /// The latest demodulated symbol, for display.
     pub fn view(&self) -> &View {
         self.rx.view()
+    }
+
+    /// How the next frame goes out, or the last one went.
+    pub fn coding(&self) -> Option<&Coding> {
+        self.outgoing.as_ref().map(|o| &o.coding)
     }
 
     /// Whether another phone is being heard right now.
@@ -265,10 +270,12 @@ impl Station {
         self.incoming.retain(|i| i.0 != session);
     }
 
-    /// The first `len` bytes of something still arriving, if they are here.
-    pub fn start_of(&self, session: u32, len: usize) -> Option<Vec<u8>> {
+    /// Something still arriving, from its beginning up to the first gap.
+    pub fn start_of(&self, session: u32) -> Option<Vec<u8>> {
         let (_, i) = self.incoming.iter().find(|i| i.0 == session)?;
-        i.decoder.start(len.min(i.bytes))
+        let mut start = i.decoder.start();
+        start.truncate(i.bytes);
+        Some(start)
     }
 
     /// Microphone samples at 48 kHz, in chunks of any size.
@@ -288,11 +295,12 @@ impl Station {
         self.now = now;
         self.talking = false;
         self.rx.reset();
+        let deaf_for = self.setup.deaf_for;
         if let Some(o) = self.outgoing.as_mut().filter(|o| o.phase == Phase::Talking) {
             o.phase = if o.setup.broadcast {
                 Phase::Ready(now + 0.05)
             } else {
-                let delay = Window::after(o.setup.deaf_for).delay().unwrap_or(0.0);
+                let delay = Window::after(deaf_for).delay().unwrap_or(0.0);
                 Phase::Waiting(now + delay + PATIENCE)
             };
         }
@@ -366,7 +374,8 @@ impl Station {
         } else {
             fits(o.limit as f64)
         };
-        let count = if o.setup.broadcast { fits(o.limit as f64) } else { count };
+        // Nobody says what is missing, so a third more goes along with it.
+        let count = if o.setup.broadcast { fits(o.limit as f64).min(blocks + blocks / 3 + 2) } else { count };
         let count = count.clamp(1, Header::MAX_COUNT as u32);
         if o.next + count > Header::MAX_INDEX {
             o.next = 0;
@@ -374,7 +383,7 @@ impl Station {
         let packets: Vec<Block> = (o.next..o.next + count).map(|i| o.encoder.packet(i)).collect();
         let header = Header {
             kind: Kind::Data,
-            window: if o.setup.broadcast { Window::None } else { Window::after(o.setup.deaf_for) },
+            window: if o.setup.broadcast { Window::None } else { Window::after(self.setup.deaf_for) },
             session: o.session,
             coding: o.coding,
             first: o.next,
@@ -549,7 +558,9 @@ impl Station {
         self.report_receiving(session);
         let (_, i) = self.incoming.remove(at);
         // Every packet had its own checksum, so this is a formality.
-        if let Some(content) = i.decoder.start(i.bytes).filter(|c| session_of(c) == session) {
+        let mut content = i.decoder.start();
+        content.truncate(i.bytes);
+        if session_of(&content) == session {
             self.finished.push_back((session, i.decoder.count() as u32));
             if self.finished.len() > 64 {
                 self.finished.pop_front();
