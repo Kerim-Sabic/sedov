@@ -1,0 +1,44 @@
+name: Try other browsers
+on:
+  push:
+    branches: [try-engines]
+permissions:
+  contents: read
+jobs:
+  try:
+    name: ${{ matrix.engine }} ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, webkit]
+        part: [look, suite]
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: rustup target add wasm32-unknown-unknown && cargo build --release -p sedov-cli
+      - run: npm ci && npm run build
+      - run: npx playwright-core install --with-deps ${{ matrix.engine }}
+      - run: timeout 240 node test/explore.mjs ${{ matrix.engine }} shots
+        if: matrix.part == 'look'
+        continue-on-error: true
+      - run: timeout 420 node test/app.ts
+        if: matrix.part == 'suite'
+        continue-on-error: true
+        env:
+          ENGINE: ${{ matrix.engine }}
+          JOBS: 1
+      - run: npx --yes bun test/speed.ts
+        if: matrix.engine == 'webkit' && matrix.part == 'look'
+        continue-on-error: true
+      - uses: actions/upload-artifact@v7
+        if: matrix.part == 'look'
+        with:
+          name: shots-${{ matrix.engine }}
+          path: web/shots

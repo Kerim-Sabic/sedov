@@ -5,6 +5,9 @@
  *
  * Run `cargo build --release` and `npm run build` first, then:
  * node test/app.ts [part of the name of one test]
+ *
+ * This takes Chrome, or Edge where there is none. For the others, run
+ * `npx playwright-core install firefox webkit` once and set ENGINE to one of them.
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -12,7 +15,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser, type Frame, type Page } from 'playwright-core';
+import { chromium, firefox, webkit, type Browser, type Frame, type Page } from 'playwright-core';
 
 const PORT = 4179;
 const HOME = `http://localhost:${PORT}/`;
@@ -334,8 +337,10 @@ await new Promise<void>((resolve, reject) => {
   server.stdout.on('data', (d: Buffer) => d.toString().includes('localhost') && resolve());
   server.on('exit', () => reject(new Error('The server did not start. Is the app built?')));
 });
-/** Chrome, or Edge where there is none. */
+const engine = process.env.ENGINE;
 function launch(args: string[] = []): Promise<Browser> {
+  if (engine === 'firefox') return firefox.launch();
+  if (engine === 'webkit') return webkit.launch();
   // Build machines have no graphics chip. Drawing would take all the time that
   // the sound needs, so there the app has to do without.
   if (process.env.CI) args = [...args, '--disable-gpu', '--disable-software-rasterizer'];
@@ -344,7 +349,8 @@ function launch(args: string[] = []): Promise<Browser> {
 const browser = await launch();
 let failed = 0;
 const only = process.argv[2];
-const chosen = Object.entries(tests).filter(([name]) => !only || name.includes(only));
+// Only Chrome and Edge can take a recording for the microphone.
+const chosen = Object.entries(tests).filter(([name]) => (!only || name.includes(only)) && !(engine && name.startsWith('a recording')));
 const run = async ([name, test]: [string, (b: Browser) => Promise<string>]) => {
   try {
     console.log(`ok      ${name}: ${await test(browser)}`);
