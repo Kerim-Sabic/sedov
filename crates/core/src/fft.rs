@@ -13,12 +13,8 @@ impl Fft {
     pub fn new(n: usize) -> Self {
         assert!(n.is_power_of_two() && n >= 2);
         let bits = n.trailing_zeros();
-        let rev = (0..n as u32)
-            .map(|i| i.reverse_bits() >> (32 - bits))
-            .collect();
-        let tw = (0..n / 2)
-            .map(|k| C32::cis(-2.0 * PI * k as f64 / n as f64))
-            .collect();
+        let rev = (0..n as u32).map(|i| i.reverse_bits() >> (32 - bits)).collect();
+        let tw = (0..n / 2).map(|k| C32::cis(-2.0 * PI * k as f64 / n as f64)).collect();
         Fft { n, rev, tw }
     }
 
@@ -136,9 +132,7 @@ mod tests {
     #[test]
     fn matches_the_definition() {
         let n = 64;
-        let x: Vec<C32> = (0..n)
-            .map(|i| C32::new((i as f32 * 0.7).sin(), (i as f32 * 1.3).cos()))
-            .collect();
+        let x: Vec<C32> = (0..n).map(|i| C32::new((i as f32 * 0.7).sin(), (i as f32 * 1.3).cos())).collect();
         let mut y = x.clone();
         Fft::new(n).forward(&mut y);
         for (k, got) in y.iter().enumerate() {
@@ -153,9 +147,7 @@ mod tests {
     #[test]
     fn round_trips() {
         let n = 4096;
-        let x: Vec<C32> = (0..n)
-            .map(|i| C32::new((i as f32 * 0.37).sin(), (i as f32 * 0.11).cos()))
-            .collect();
+        let x: Vec<C32> = (0..n).map(|i| C32::new((i as f32 * 0.37).sin(), (i as f32 * 0.11).cos())).collect();
         let mut y = x.clone();
         let fft = Fft::new(n);
         fft.forward(&mut y);

@@ -68,15 +68,26 @@ pub enum Event {
     /// One more symbol was demodulated; see [`Station::view`].
     Symbol,
     Receiving(Progress),
-    Received { session: u32, content: Vec<u8> },
+    Received {
+        session: u32,
+        content: Vec<u8>,
+    },
     /// Somebody is sending what is already here.
-    Repeated { session: u32 },
+    Repeated {
+        session: u32,
+    },
     /// The sender went quiet before everything had arrived.
-    Stalled { session: u32 },
+    Stalled {
+        session: u32,
+    },
     Sending(Progress),
-    Delivered { session: u32 },
+    Delivered {
+        session: u32,
+    },
     /// Nobody answers.
-    Unanswered { session: u32 },
+    Unanswered {
+        session: u32,
+    },
 }
 
 struct Outgoing {
@@ -367,13 +378,8 @@ impl Station {
 
         // A few packets more than needed save asking again for a stray loss.
         let want = o.needed + if o.met { o.needed / 32 + 1 } else { 0 };
-        let count = if !o.met && o.silence == 0 && !o.setup.broadcast && blocks <= SHORT {
-            want
-        } else if want <= fits(o.limit as f64 * 1.3) {
-            want
-        } else {
-            fits(o.limit as f64)
-        };
+        let brief = !o.met && o.silence == 0 && !o.setup.broadcast && blocks <= SHORT;
+        let count = if brief || want <= fits(o.limit as f64 * 1.3) { want } else { fits(o.limit as f64) };
         // Nobody says what is missing, so a third more goes along with it.
         let count = if o.setup.broadcast { fits(o.limit as f64).min(blocks + blocks / 3 + 2) } else { count };
         let count = count.clamp(1, Header::MAX_COUNT as u32);

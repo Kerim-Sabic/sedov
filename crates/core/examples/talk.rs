@@ -76,7 +76,13 @@ fn main() {
         let mid = |v: &[f64]| v.get(v.len() / 2).copied().unwrap_or(f64::NAN);
         println!(
             "{d:5} m   {:3}/{}   {:8.2} {:8.2} {:29} {:9.2} {:13.0}",
-            there.len(), seeds, mid(&there), there.last().unwrap_or(&f64::NAN), "", mid(&known), bytes as f64 / mid(&there)
+            there.len(),
+            seeds,
+            mid(&there),
+            there.last().unwrap_or(&f64::NAN),
+            "",
+            mid(&known),
+            bytes as f64 / mid(&there)
         );
     }
 }

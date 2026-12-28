@@ -162,8 +162,7 @@ impl<'a> Quality<'a> {
 
     fn snr(&self, power: f32, c: usize) -> f32 {
         let r = self.report;
-        self.margin * power * r.gain[c]
-            / (r.noise[c] * self.louder + power * self.error[c / BAND_CARRIERS] + 1e-20)
+        self.margin * power * r.gain[c] / (r.noise[c] * self.louder + power * self.error[c / BAND_CARRIERS] + 1e-20)
     }
 
     fn strength(&self, band: usize) -> f32 {

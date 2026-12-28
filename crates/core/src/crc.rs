@@ -20,9 +20,7 @@ static T32: [u32; 256] = table32();
 
 /// Continue a CRC-32 over more data. Start from 0.
 pub fn crc32_more(crc: u32, data: &[u8]) -> u32 {
-    !data.iter().fold(!crc, |c, &b| {
-        T32[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8)
-    })
+    !data.iter().fold(!crc, |c, &b| T32[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8))
 }
 
 pub fn crc32(data: &[u8]) -> u32 {

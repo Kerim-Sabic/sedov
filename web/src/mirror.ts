@@ -96,6 +96,9 @@ export class Mirror {
   /** Bits per carrier in each of the sub-bands. */
   bands: ArrayLike<number> | null = null;
   private readonly gl: WebGL2RenderingContext | null;
+  /** For phones without WebGL, and what they show then. */
+  private readonly plain: CanvasRenderingContext2D | null;
+  private still: HTMLCanvasElement | null = null;
   private readonly rim: CanvasRenderingContext2D;
   private readonly at: Record<string, WebGLUniformLocation | null> = {};
   private readonly rows = new Uint8Array(BINS);
@@ -121,6 +124,7 @@ export class Mirror {
     this.rim = bezel.getContext('2d')!;
     this.gl = glass.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false });
     if (this.gl) this.prepare(this.gl);
+    this.plain = this.gl ? null : glass.getContext('2d');
     new ResizeObserver(() => (this.resized = true)).observe(glass);
     glass.addEventListener('webglcontextlost', (e) => e.preventDefault());
     glass.addEventListener('webglcontextrestored', () => this.gl && this.prepare(this.gl));
@@ -168,6 +172,11 @@ export class Mirror {
       gl.activeTexture(gl.TEXTURE1);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
       gl.activeTexture(gl.TEXTURE0);
+    } else if (picture) {
+      this.still = Object.assign(document.createElement('canvas'), { width: picture.width, height: picture.height });
+      const c = this.still.getContext('2d')!;
+      if (picture instanceof ImageData) c.putImageData(picture, 0, 0);
+      else c.drawImage(picture, 0, 0);
     }
     this.picture = picture && { width: picture.width, height: picture.height };
   }
@@ -246,8 +255,45 @@ export class Mirror {
       }
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
+    if (this.plain) this.drawPlain(this.plain, theme);
     this.drawBezel(theme);
   };
+
+  /** A simpler glass: the sound as a line around it. */
+  private drawPlain(c: CanvasRenderingContext2D, theme: 'dark' | 'light'): void {
+    const size = this.glass.width;
+    const r = size / 2;
+    const tint = this.values.tint.map((t) => Math.round(255 * Math.min(1, t))).join(',');
+    c.clearRect(0, 0, size, size);
+    c.save();
+    c.translate(r, r);
+    c.beginPath();
+    c.arc(0, 0, r, 0, 2 * Math.PI);
+    c.clip();
+    const glow = c.createRadialGradient(0, 0, 0, 0, 0, r);
+    glow.addColorStop(0, `rgba(${tint},${theme === 'dark' ? 0.02 : 0.3})`);
+    glow.addColorStop(1, `rgba(${tint},${theme === 'dark' ? 0.18 : 0.7})`);
+    c.fillStyle = glow;
+    c.fillRect(-r, -r, size, size);
+    if (this.still) {
+      const { width, height } = this.still;
+      const side = Math.min(width, height);
+      c.globalAlpha = this.values.shown;
+      c.drawImage(this.still, (width - side) / 2, (height - side) / 2, side, side, -r, -r, size, size);
+      c.globalAlpha = 1;
+    }
+    c.beginPath();
+    for (let i = 0; i < BINS; i++) {
+      const a = Math.PI * (0.5 + (2 * i) / BINS);
+      const at = r * (0.64 + (0.28 * this.rows[i]) / 255);
+      c.lineTo(Math.cos(a) * at, Math.sin(a) * at);
+    }
+    c.closePath();
+    c.strokeStyle = `rgba(${theme === 'dark' ? tint : '16,19,20'},${0.6 * this.values.bezel})`;
+    c.lineWidth = size / 200;
+    c.stroke();
+    c.restore();
+  }
 
   /** The scale around the mirror: frequencies, and how much each carries. */
   private drawBezel(theme: 'dark' | 'light'): void {

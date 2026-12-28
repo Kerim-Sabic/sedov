@@ -49,7 +49,11 @@ impl Detector {
                 let first_bin = 2 * (FIRST_CARRIER + bands.start * BAND_CARRIERS);
                 let bins = &f[first_bin..first_bin + 2 * bands.len() * BAND_CARRIERS];
                 let energy: f32 = bins.iter().map(|b| b.norm_sqr()).sum();
-                Template { channel, first_bin, bins: bins.iter().map(|b| b.conj().scale(1.0 / energy.sqrt())).collect() }
+                Template {
+                    channel,
+                    first_bin,
+                    bins: bins.iter().map(|b| b.conj().scale(1.0 / energy.sqrt())).collect(),
+                }
             })
             .collect();
         Detector { fft, templates, spectrum: vec![C32::ZERO; WINDOW], work: vec![C32::ZERO; WINDOW] }

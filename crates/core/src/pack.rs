@@ -55,7 +55,14 @@ pub(crate) struct Mixer {
 impl Mixer {
     /// `rate` is how fast it learns, `weight` where it starts, in 1/65536ths.
     pub fn new(inputs: usize, rows: usize, rate: i32, weight: i32) -> Self {
-        Mixer { inputs: Vec::with_capacity(inputs), weights: vec![weight; inputs * rows], row: 0, rate, odds: 0, p: 2048 }
+        Mixer {
+            inputs: Vec::with_capacity(inputs),
+            weights: vec![weight; inputs * rows],
+            row: 0,
+            rate,
+            odds: 0,
+            p: 2048,
+        }
     }
 
     #[inline]

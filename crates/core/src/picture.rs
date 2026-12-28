@@ -40,7 +40,13 @@ struct Plane {
 
 fn mirror(i: isize, n: usize) -> usize {
     let last = n as isize - 1;
-    (if i < 0 { -i } else if i > last { 2 * last - i } else { i }) as usize
+    (if i < 0 {
+        -i
+    } else if i > last {
+        2 * last - i
+    } else {
+        i
+    }) as usize
 }
 
 fn lift_row(row: &mut [f32], (parity, k): (usize, f32)) {
@@ -168,7 +174,11 @@ fn bands(w: usize, h: usize) -> Vec<Band> {
         let level = if step == 0 { levels.saturating_sub(1) } else { levels - step };
         for kind in if step == 0 { 0..1 } else { 1..4 } {
             for colour in 0..3 {
-                let (lw, lh) = if step == 0 { (size(w, levels), size(h, levels)) } else { (size(w, level + 1), size(h, level + 1)) };
+                let (lw, lh) = if step == 0 {
+                    (size(w, levels), size(h, levels))
+                } else {
+                    (size(w, level + 1), size(h, level + 1))
+                };
                 let (fw, fh) = if step == 0 { (lw, lh) } else { (size(w, level), size(h, level)) };
                 let (x, bw) = if kind & 1 == 1 { (lw, fw - lw) } else { (0, lw) };
                 let (y, bh) = if kind & 2 == 2 { (lh, fh - lh) } else { (0, lh) };
@@ -210,7 +220,11 @@ fn weight(colour: usize, kind: usize, level: usize) -> f32 {
     }
     let fine: [f32; 3] = if colour == 0 { [0.55, 0.85, 1.0] } else { [0.18, 0.34, 0.5] };
     let base = fine.get(level).copied().unwrap_or(if colour == 0 { 1.0 } else { 0.7 });
-    if kind == 3 { base * [0.7, 0.8, 0.9].get(level).copied().unwrap_or(1.0) } else { base }
+    if kind == 3 {
+        base * [0.7, 0.8, 0.9].get(level).copied().unwrap_or(1.0)
+    } else {
+        base
+    }
 }
 
 // ---- modelling ----
@@ -341,7 +355,8 @@ impl Picturing {
                 if empty {
                     let s = across + 2;
                     let near = [block - 1, block + 1, block - s, block + s].iter().filter(|&&i| b.live[i]).count() * 2
-                        + [block - s - 1, block - s + 1, block + s - 1, block + s + 1].iter().any(|&i| b.live[i]) as usize;
+                        + [block - s - 1, block - s + 1, block + s - 1, block + s + 1].iter().any(|&i| b.live[i])
+                            as usize;
                     // The largest value in the same place, one scale up.
                     let up = parent.map_or(0, |p| {
                         let (px, py) = ((x0 / 2).min(p.w.saturating_sub(1)), (y0 / 2).min(p.h.saturating_sub(1)));
@@ -358,7 +373,8 @@ impl Picturing {
                     });
                     let truth = !b.truth.is_empty()
                         && (y0..y1).any(|y| b.truth[b.at(x0, y)..b.at(x1, y)].iter().any(|t| t >> plane > 0));
-                    let contexts = [near * 32 + place * 4 + light, up * 16 + place * 2 + (near > 0) as usize, near * 12 + up];
+                    let contexts =
+                        [near * 32 + place * 4 + light, up * 16 + place * 2 + (near > 0) as usize, near * 12 + up];
                     if self.block.code(coder, &self.stretch, truth as u32, contexts, place + 8 * light) == 0 {
                         b.plane[by * across + bx] = plane as u8;
                         continue;
@@ -424,19 +440,33 @@ impl Picturing {
         let contexts = [
             ((grade(along) * 12 + grade(beside)) * 12 + grade(corners)) * 4 + b.kind,
             (all * 8 + place) * 12 + grade(far + corners),
-            ((grade(up) * 12 + grade(2 * light + (left + above) / 4)) * 12 + grade(left + above + far)) * 2 + (place > 3) as usize,
+            ((grade(up) * 12 + grade(2 * light + (left + above) / 4)) * 12 + grade(left + above + far)) * 2
+                + (place > 3) as usize,
         ];
-        let bit = if sure { 1 } else { self.first.code(coder, &self.stretch, truth, contexts, all * 4 + b.level.min(3)) };
+        let bit =
+            if sure { 1 } else { self.first.code(coder, &self.stretch, truth, contexts, all * 4 + b.level.min(3)) };
         if bit == 0 {
             return false;
         }
-        let sign = |i: usize| if b.known[i] == 0 { 0i32 } else if b.minus[i] { -1 } else { 1 };
+        let sign = |i: usize| {
+            if b.known[i] == 0 {
+                0i32
+            } else if b.minus[i] {
+                -1
+            } else {
+                1
+            }
+        };
         let (h, v) = (sign(i - 1) + sign(i + 1), sign(i - s) + sign(i + s));
         let d = (sign(i - s - 1) + sign(i + s + 1) + 2) as usize;
         let (h, v) = ((h + 2) as usize, (v + 2) as usize);
         let same = bright.filter(|l| l.w > 0 && l.h > 0).map_or(0, |l| {
             let j = l.at(x.min(l.w - 1), y.min(l.h - 1));
-            if l.known[j] == 0 { 0 } else { 1 + l.minus[j] as usize }
+            if l.known[j] == 0 {
+                0
+            } else {
+                1 + l.minus[j] as usize
+            }
         });
         let contexts = [h * 4 + b.kind, ((h * 5 + v) * 3 + same) * 4 + b.kind, same * 4 + b.kind];
         let row = (d > 2) as usize + 2 * (b.colour > 0) as usize;
@@ -460,7 +490,8 @@ impl Band {
 /// is at most `budget` bytes long.
 pub fn encode(rgba: &[u8], width: usize, height: usize, budget: usize) -> Vec<u8> {
     assert!(width > 0 && height > 0 && width <= MAX_SIDE && height <= MAX_SIDE && rgba.len() == 4 * width * height);
-    let mut planes: Vec<Plane> = (0..3).map(|_| Plane { w: width, h: height, v: Vec::with_capacity(width * height) }).collect();
+    let mut planes: Vec<Plane> =
+        (0..3).map(|_| Plane { w: width, h: height, v: Vec::with_capacity(width * height) }).collect();
     for p in rgba.chunks_exact(4) {
         let (r, g, b) = (p[0] as f32, p[1] as f32, p[2] as f32);
         let y = 0.299 * r + 0.587 * g + 0.114 * b;
@@ -557,7 +588,13 @@ mod tests {
                 let hill = 0.6 * h as f32 + 20.0 * (x * 0.05).sin();
                 let grain = (rng.unit() as f32 - 0.5) * if y > hill { 40.0 } else { 3.0 };
                 let sun = ((x - 40.0).powi(2) + (y - 30.0).powi(2)).sqrt() < 15.0;
-                let c = if sun { [250.0, 220.0, 90.0] } else if y > hill { [60.0, 110.0, 40.0] } else { [90.0 + y, 150.0, 230.0 - y] };
+                let c = if sun {
+                    [250.0, 220.0, 90.0]
+                } else if y > hill {
+                    [60.0, 110.0, 40.0]
+                } else {
+                    [90.0 + y, 150.0, 230.0 - y]
+                };
                 let c = c.map(|c| (c + grain).clamp(0.0, 255.0) as u8);
                 [c[0], c[1], c[2], 255]
             })
@@ -565,7 +602,8 @@ mod tests {
     }
 
     fn psnr(a: &[u8], b: &[u8]) -> f64 {
-        let e: f64 = a.iter().zip(b).map(|(a, b)| (*a as f64 - *b as f64).powi(2)).sum::<f64>() / (a.len() * 3 / 4) as f64;
+        let e: f64 =
+            a.iter().zip(b).map(|(a, b)| (*a as f64 - *b as f64).powi(2)).sum::<f64>() / (a.len() * 3 / 4) as f64;
         10.0 * (255.0f64.powi(2) / e).log10()
     }
 

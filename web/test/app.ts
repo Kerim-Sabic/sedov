@@ -336,6 +336,9 @@ await new Promise<void>((resolve, reject) => {
 });
 /** Chrome, or Edge where there is none. */
 function launch(args: string[] = []): Promise<Browser> {
+  // Build machines have no graphics chip. Drawing would take all the time that
+  // the sound needs, so there the app has to do without.
+  if (process.env.CI) args = [...args, '--disable-gpu', '--disable-software-rasterizer'];
   return chromium.launch({ channel: 'chrome', args }).catch(() => chromium.launch({ channel: 'msedge', args }));
 }
 const browser = await launch();
@@ -350,13 +353,16 @@ const run = async ([name, test]: [string, (b: Browser) => Promise<string>]) => {
     console.log(`FAILED  ${name}: ${(error as Error).message.split('\n')[0]}`);
   }
 };
-// Three at a time: every phone has to keep up with real time. The one that
+// A few at a time: every phone has to keep up with real time. The one that
 // takes the server away goes last.
+const lanes = Number(process.env.JOBS ?? 3);
 const last = chosen.filter(([name]) => name.startsWith('without'));
 const rest = chosen.filter((t) => !last.includes(t));
-await Promise.all([0, 1, 2].map(async () => {
-  for (let t = rest.shift(); t; t = rest.shift()) await run(t);
-}));
+await Promise.all(
+  Array.from({ length: lanes }, async () => {
+    for (let t = rest.shift(); t; t = rest.shift()) await run(t);
+  }),
+);
 for (const t of last) await run(t);
 await browser.close();
 server.kill();

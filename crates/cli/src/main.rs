@@ -176,7 +176,8 @@ fn keep(folder: &Path, p: Parcel) -> Outcome {
         name = format!("{}.ppm", if name.is_empty() { "photo" } else { &name });
     }
     // The name comes from someone else: no folders, nothing hidden.
-    let safe: String = name.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c }).collect();
+    let safe: String =
+        name.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c }).collect();
     let safe = match safe.trim_matches(['.', ' ']) {
         "" => "file",
         s => s,
@@ -210,7 +211,10 @@ fn bench(mut args: Args) -> Outcome {
     let noise_db = args.number("--noise", 40.0)?;
     let still = args.flag("--table");
     args.done()?;
-    println!("{bytes} random bytes, {rooms} simulated rooms, {noise_db} dB of noise, phones {}\n", if still { "lying still" } else { "in hand" });
+    println!(
+        "{bytes} random bytes, {rooms} simulated rooms, {noise_db} dB of noise, phones {}\n",
+        if still { "lying still" } else { "in hand" }
+    );
     println!("distance   arrived   time (middle)   slowest   bytes per second");
     for distance in [0.05, 0.15, 0.4, 1.0, 2.5] {
         let run = |seed: u64| {

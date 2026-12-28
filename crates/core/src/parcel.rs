@@ -146,7 +146,10 @@ impl Parcel {
         let size = length.checked_sub(before - c.0.len())?;
         let [name, mime, preview] = fields;
         let clean = |f: Vec<u8>| String::from_utf8_lossy(&f).into_owned();
-        Some(Opened { parcel: Parcel { kind, name: clean(name), mime: clean(mime), preview, body: c.0.to_vec() }, size })
+        Some(Opened {
+            parcel: Parcel { kind, name: clean(name), mime: clean(mime), preview, body: c.0.to_vec() },
+            size,
+        })
     }
 }
 
@@ -156,7 +159,13 @@ mod tests {
     use crate::rng::Rng;
 
     fn file(body: Vec<u8>) -> Parcel {
-        Parcel { kind: Kind::File, name: "Izvještaj.pdf".into(), mime: "application/pdf".into(), preview: vec![1, 2, 3], body }
+        Parcel {
+            kind: Kind::File,
+            name: "Izvještaj.pdf".into(),
+            mime: "application/pdf".into(),
+            preview: vec![1, 2, 3],
+            body,
+        }
     }
 
     #[test]

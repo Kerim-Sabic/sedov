@@ -114,7 +114,8 @@ impl Scene {
             let heard = convolve(&x, &path.taps);
             for (n, y) in y.iter_mut().enumerate() {
                 let (i, mix) = (n / 48, (n % 48) as f64 / 48.0);
-                let shift: f64 = (0..3).map(|a| path.from[a] * (hand[i][a] + mix * (hand[i + 1][a] - hand[i][a]))).sum();
+                let shift: f64 =
+                    (0..3).map(|a| path.from[a] * (hand[i][a] + mix * (hand[i + 1][a] - hand[i][a]))).sum();
                 let pos = (n as f64 - lead as f64) * clock + shift;
                 let k = pos.floor();
                 let at = k as isize - back as isize;
@@ -152,7 +153,8 @@ impl Scene {
         let reflect = (1.0 - absorbed).sqrt();
 
         let margin = 0.6;
-        let src: [f64; 3] = std::array::from_fn(|i| if i == 2 { rng.range(0.75, 1.3) } else { rng.range(margin, room[i] - margin) });
+        let src: [f64; 3] =
+            std::array::from_fn(|i| if i == 2 { rng.range(0.75, 1.3) } else { rng.range(margin, room[i] - margin) });
         // Aim the second phone so it stays inside the walls.
         let angle = (room[1] / 2.0 - src[1]).atan2(room[0] / 2.0 - src[0]) + rng.range(-0.5, 0.5);
         let mic = [
@@ -236,7 +238,8 @@ impl Scene {
         }
         fft.inverse(&mut f);
         let gain = n as f64 / power.sqrt() / 2f64.sqrt() * 2.0;
-        let syllables: Vec<f64> = (0..len / 4800 + 2).map(|_| if rng.unit() < 0.45 { 0.15 } else { rng.range(0.7, 2.0) }).collect();
+        let syllables: Vec<f64> =
+            (0..len / 4800 + 2).map(|_| if rng.unit() < 0.45 { 0.15 } else { rng.range(0.7, 2.0) }).collect();
         (0..len)
             .map(|i| {
                 let envelope = match self.noise {
@@ -309,9 +312,8 @@ impl Conversation {
         const STEP: usize = 960;
         self.now += STEP as f64 / SAMPLE_RATE;
         std::array::from_fn(|me| {
-            let mut heard: Vec<f32> = (0..STEP)
-                .map(|_| self.ears[me].pop_front().unwrap_or(0.0) + self.rng.gauss() as f32 * 1e-4)
-                .collect();
+            let mut heard: Vec<f32> =
+                (0..STEP).map(|_| self.ears[me].pop_front().unwrap_or(0.0) + self.rng.gauss() as f32 * 1e-4).collect();
             if self.stutter > 0.0 && self.rng.unit() < self.stutter * STEP as f64 / SAMPLE_RATE {
                 let length = 128 * (1 + self.rng.below(12) as usize);
                 let at = self.rng.below(STEP as u32) as usize;
@@ -371,7 +373,9 @@ fn kernels() -> Vec<[f32; KERNEL]> {
     let sinc = Sinc::new(16, PHASES, 1.0, 5.0);
     let impulse: Vec<f32> = (0..32).map(|i| (i == 15) as u8 as f32).collect();
     let mut out: Vec<[f32; KERNEL]> = (0..PHASES)
-        .map(|p| std::array::from_fn(|n| if n < 16 { sinc.read(&impulse[n..], 1.0 - p as f64 / PHASES as f64) } else { 0.0 }))
+        .map(|p| {
+            std::array::from_fn(|n| if n < 16 { sinc.read(&impulse[n..], 1.0 - p as f64 / PHASES as f64) } else { 0.0 })
+        })
         .collect();
     for order in 1..ORDERS {
         for p in 0..PHASES {
@@ -392,9 +396,8 @@ fn device_response(rng: &mut Rng, low_from: f64, low_to: f64, ripple_db: f64) ->
     let low = rng.range(low_from, low_to);
     let high = rng.range(11_000.0, 17_000.0);
     let steep = rng.range(4.0, 9.0);
-    let bumps: Vec<(f64, f64, f64)> = (0..9)
-        .map(|_| (rng.range(6.3, 9.9), rng.range(0.08, 0.35), rng.gauss() * ripple_db * 0.6))
-        .collect();
+    let bumps: Vec<(f64, f64, f64)> =
+        (0..9).map(|_| (rng.range(6.3, 9.9), rng.range(0.08, 0.35), rng.gauss() * ripple_db * 0.6)).collect();
     let mut log_mag = vec![C32::ZERO; M];
     for (k, v) in log_mag.iter_mut().enumerate() {
         let hz = (k.min(M - k) as f64 * SAMPLE_RATE / M as f64).max(12.0);
@@ -484,9 +487,8 @@ mod tests {
     /// Decay time from the backward-integrated energy, -5 to -25 dB.
     fn measured_rt60(scene: &Scene) -> f64 {
         let paths = scene.impulse_response(&mut Rng::new(scene.seed));
-        let mut energy: Vec<f64> = (0..paths[0].taps.len())
-            .map(|i| paths.iter().map(|p| p.taps[i]).sum::<f32>().powi(2) as f64)
-            .collect();
+        let mut energy: Vec<f64> =
+            (0..paths[0].taps.len()).map(|i| paths.iter().map(|p| p.taps[i]).sum::<f32>().powi(2) as f64).collect();
         for i in (0..energy.len() - 1).rev() {
             energy[i] += energy[i + 1];
         }
@@ -499,7 +501,8 @@ mod tests {
     #[test]
     fn rooms_ring_for_about_as_long_as_asked() {
         for asked in [0.25, 0.4, 0.55] {
-            let mean = (0..12).map(|i| measured_rt60(&Scene { rt60: asked, ..Scene::home(1.0, i) })).sum::<f64>() / 12.0;
+            let mean =
+                (0..12).map(|i| measured_rt60(&Scene { rt60: asked, ..Scene::home(1.0, i) })).sum::<f64>() / 12.0;
             println!("asked {asked}, got {mean:.3}");
             assert!((mean / asked - 1.0).abs() < 0.2, "asked {asked}, got {mean:.3}");
         }

@@ -69,15 +69,32 @@ pub struct Report {
 #[derive(Clone, Debug)]
 pub enum Event {
     /// A frame announced itself.
-    Beacon { channel: Channel, score: f32 },
-    Header { channel: Channel, header: Header },
+    Beacon {
+        channel: Channel,
+        score: f32,
+    },
+    Header {
+        channel: Channel,
+        header: Header,
+    },
     /// One more symbol was demodulated; see [`Receiver::view`].
     Symbol,
-    Packet { session: u32, index: u32, data: Box<[u8; PACKET]> },
+    Packet {
+        session: u32,
+        index: u32,
+        data: Box<[u8; PACKET]>,
+    },
     /// The frame is over. `end` is the 48 kHz sample index just after it.
-    Done { channel: Channel, header: Header, report: Box<Report>, end: u64 },
+    Done {
+        channel: Channel,
+        header: Header,
+        report: Box<Report>,
+        end: u64,
+    },
     /// It sounded like a frame, but the header did not decode.
-    Lost { channel: Channel },
+    Lost {
+        channel: Channel,
+    },
 }
 
 /// The latest demodulated symbol, for display.
@@ -548,7 +565,9 @@ impl Receiver {
         for ahead in 1..count {
             sum.iter_mut().zip(look(ahead)).for_each(|(s, v)| *s += v);
         }
-        let Some((place, best)) = sum.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)) else { return false };
+        let Some((place, best)) = sum.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)) else {
+            return false;
+        };
         if best < FOUND * (count as f32).sqrt() || place.abs_diff(N) <= 4 {
             return false;
         }
@@ -672,7 +691,11 @@ impl Receiver {
                 // A wrong guess is off by one step, not at random, so it still
                 // says something: count only part of its variance as noise.
                 let doubt = SELF_NOISE * strength[b] + 0.3 * unsure[c] * h[c].norm_sqr();
-                if link.floor[c] > 0.0 { 1.0 / (link.floor[c] * link.uneven[b] + doubt) } else { 0.0 }
+                if link.floor[c] > 0.0 {
+                    1.0 / (link.floor[c] * link.uneven[b] + doubt)
+                } else {
+                    0.0
+                }
             })
             .collect();
         if let Some((wave, air)) = guess {
@@ -691,7 +714,8 @@ impl Receiver {
         }
         debug_assert_eq!(f.soft.len(), header::cells(channel));
         let header = Header::decode(&f.soft, &self.viterbi);
-        let Some(h) = header.filter(|h| h.kind != Kind::Data || h.coding.symbols(h.count as usize) <= MAX_SYMBOLS) else {
+        let Some(h) = header.filter(|h| h.kind != Kind::Data || h.coding.symbols(h.count as usize) <= MAX_SYMBOLS)
+        else {
             self.events.push_back(Event::Lost { channel });
             return false;
         };
@@ -762,7 +786,8 @@ impl Receiver {
                 let mut bits = vec![0.0f32; len];
                 span.clone().for_each(|i| bits[place(i)] += f.soft[i]);
                 let words = bits.chunks_exact(coding.packet_bits()).zip(belief.chunks_exact_mut(coding.packet_bits()));
-                for (w, (word, belief)) in words.enumerate().filter(|(w, _)| packets[*w].is_none()).collect::<Vec<_>>() {
+                for (w, (word, belief)) in words.enumerate().filter(|(w, _)| packets[*w].is_none()).collect::<Vec<_>>()
+                {
                     packets[w] = self.decode_packet(coding, h.session, f.next_index + w as u32, word, belief);
                 }
                 let good = packets.iter().flatten().count();

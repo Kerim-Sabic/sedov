@@ -170,7 +170,11 @@ impl Decoder {
     /// Packets still needed to complete a part.
     fn missing(&self, part: usize) -> usize {
         let len = self.parts.range(part).len();
-        if self.known[part] == len { 0 } else { len.saturating_sub(self.known[part] + self.repairs[part].len()) }
+        if self.known[part] == len {
+            0
+        } else {
+            len.saturating_sub(self.known[part] + self.repairs[part].len())
+        }
     }
 
     /// Packets of use so far, at most `count`.

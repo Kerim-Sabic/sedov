@@ -10,6 +10,11 @@ fn main() {
     let made = t.elapsed();
     let t = Instant::now();
     let p = decode(&data).unwrap();
-    println!("{} bytes, encode {:.0} ms, decode {:.0} ms", data.len(), made.as_secs_f64() * 1e3, t.elapsed().as_secs_f64() * 1e3);
+    println!(
+        "{} bytes, encode {:.0} ms, decode {:.0} ms",
+        data.len(),
+        made.as_secs_f64() * 1e3,
+        t.elapsed().as_secs_f64() * 1e3
+    );
     std::fs::write(&a[5], &p.rgba).unwrap();
 }

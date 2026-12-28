@@ -5,6 +5,7 @@
 use sedov_core::phy::rx::{Event, Receiver};
 use sedov_core::phy::SAMPLE_RATE;
 use sedov_core::rng::Rng;
+use std::f64::consts::TAU;
 
 /// One sample at a time, by time in seconds.
 type Sound = Box<dyn FnMut(f64, &mut Rng) -> f64 + Send>;
@@ -27,7 +28,7 @@ fn sounds() -> Vec<(&'static str, Sound)> {
         let beat = (-(t % 0.5) * 9.0).exp();
         let tones: f64 = [1.0, 1.26, 1.5, 2.0]
             .iter()
-            .flat_map(|i| (1..=12).map(move |h| (6.283 * root * i * h as f64 * t).sin() / h as f64))
+            .flat_map(|i| (1..=12).map(move |h| (TAU * root * i * h as f64 * t).sin() / h as f64))
             .sum();
         0.05 * tones + 0.3 * beat * r.gauss()
     });
@@ -40,7 +41,7 @@ fn sounds() -> Vec<(&'static str, Sound)> {
             .map(|h| {
                 let f = h as f64 * pitch;
                 let gain = 1.0 / (1.0 + ((f - f1) / 120.0).powi(2)) + 0.6 / (1.0 + ((f - f2) / 180.0).powi(2));
-                gain * (6.283 * h as f64 * (120.0 * t - 14.3 * (t * 2.1).cos())).sin()
+                gain * (TAU * h as f64 * (120.0 * t - 14.3 * (t * 2.1).cos())).sin()
             })
             .sum();
         0.3 * open * voice + 0.12 * (1.0 - open) * r.gauss()
@@ -50,7 +51,7 @@ fn sounds() -> Vec<(&'static str, Sound)> {
         let (n, p) = ((t / 0.3) as u64, t % 0.3);
         let mut r = Rng::new(n);
         let (from, slope) = (r.range(500.0, 15000.0), r.range(-15000.0, 15000.0));
-        0.4 * (6.283 * (from * p + slope * p * p / 2.0)).sin()
+        0.4 * (TAU * (from * p + slope * p * p / 2.0)).sin()
     });
     vec![("hiss", hiss), ("rumble", rumble), ("music", music), ("speech", speech), ("sweeps", sweeps)]
 }

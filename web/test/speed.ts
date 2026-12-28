@@ -49,4 +49,5 @@ import { Core } from '../src/core.ts';
     }
   }
   console.log(`${done ? `40 KB in ${done.toFixed(1)} s` : 'FAILED'}, listening takes ${((100 * busy) / heard).toFixed(1)}% of real time, longest pause ${worst.toFixed(0)} ms, making a sound ${made.toFixed(0)} ms`);
+  if (!done) process.exitCode = 1;
 }

@@ -1,7 +1,11 @@
 //! Packet loss of each code on a clean Gaussian channel, to check the codes
 //! perform as designed. Run: cargo run --release --example awgn
 
-use sedov_core::{conv, ldpc::{Code, Rate, INFO_BITS}, rng::Rng};
+use sedov_core::{
+    conv,
+    ldpc::{Code, Rate, INFO_BITS},
+    rng::Rng,
+};
 use std::time::Instant;
 
 fn main() {
@@ -16,25 +20,33 @@ fn main() {
             let snr = limit + 0.8 + 0.3 * step as f64;
             let threads = 28;
             let res: Vec<(u64, u64, u64)> = std::thread::scope(|sc| {
-                let hs: Vec<_> = (0..threads).map(|t| sc.spawn(move || {
-                    let code = Code::new(rate);
-                    let mut rng = Rng::new(t * 7919 + step as u64);
-                    let sigma = 10f64.powf(-snr / 20.0);
-                    let (mut n, mut bad, mut it) = (0, 0, 0);
-                    let start = Instant::now();
-                    while start.elapsed().as_secs_f64() < budget {
-                        let info: Vec<u8> = (0..INFO_BITS).map(|_| (rng.next_u32() & 1) as u8).collect();
-                        let llr: Vec<f32> = code.encode(&info).iter().map(|&b| {
-                            let y = 1.0 - 2.0 * b as f64 + sigma * rng.gauss();
-                            (2.0 * y / (sigma * sigma)) as f32
-                        }).collect();
-                        let d = code.decode(&llr, 40);
-                        n += 1;
-                        it += d.iterations as u64;
-                        bad += (!d.ok || d.bits[..INFO_BITS] != info[..]) as u64;
-                    }
-                    (n, bad, it)
-                })).collect();
+                let hs: Vec<_> = (0..threads)
+                    .map(|t| {
+                        sc.spawn(move || {
+                            let code = Code::new(rate);
+                            let mut rng = Rng::new(t * 7919 + step as u64);
+                            let sigma = 10f64.powf(-snr / 20.0);
+                            let (mut n, mut bad, mut it) = (0, 0, 0);
+                            let start = Instant::now();
+                            while start.elapsed().as_secs_f64() < budget {
+                                let info: Vec<u8> = (0..INFO_BITS).map(|_| (rng.next_u32() & 1) as u8).collect();
+                                let llr: Vec<f32> = code
+                                    .encode(&info)
+                                    .iter()
+                                    .map(|&b| {
+                                        let y = 1.0 - 2.0 * b as f64 + sigma * rng.gauss();
+                                        (2.0 * y / (sigma * sigma)) as f32
+                                    })
+                                    .collect();
+                                let d = code.decode(&llr, 40);
+                                n += 1;
+                                it += d.iterations as u64;
+                                bad += (!d.ok || d.bits[..INFO_BITS] != info[..]) as u64;
+                            }
+                            (n, bad, it)
+                        })
+                    })
+                    .collect();
                 hs.into_iter().map(|h| h.join().unwrap()).collect()
             });
             let (n, bad, it) = res.iter().fold((0, 0, 0), |a, r| (a.0 + r.0, a.1 + r.1, a.2 + r.2));
@@ -45,20 +57,27 @@ fn main() {
     println!("Header code, 184 bits (Es/N0 dB per coded bit: loss)");
     for snr in [-9.5, -9.0, -8.5, -8.0, -7.5, -7.0] {
         let res: Vec<(u64, u64, f64)> = std::thread::scope(|sc| {
-            let hs: Vec<_> = (0..16u64).map(|t| sc.spawn(move || {
-                let v = conv::Viterbi::new();
-                let mut rng = Rng::new(t + 99);
-                let sigma = 10f64.powf(-snr / 20.0) / 2f64.sqrt();
-                let (mut n, mut bad) = (0, 0);
-                let start = Instant::now();
-                while start.elapsed().as_secs_f64() < 2.0 * budget {
-                    let info: Vec<u8> = (0..184).map(|_| (rng.next_u32() & 1) as u8).collect();
-                    let llr: Vec<f32> = conv::encode(&info).iter().map(|&b| (1.0 - 2.0 * b as f64 + sigma * rng.gauss()) as f32).collect();
-                    bad += (v.decode(&llr) != info) as u64;
-                    n += 1;
-                }
-                (n, bad, start.elapsed().as_secs_f64())
-            })).collect();
+            let hs: Vec<_> = (0..16u64)
+                .map(|t| {
+                    sc.spawn(move || {
+                        let v = conv::Viterbi::new();
+                        let mut rng = Rng::new(t + 99);
+                        let sigma = 10f64.powf(-snr / 20.0) / 2f64.sqrt();
+                        let (mut n, mut bad) = (0, 0);
+                        let start = Instant::now();
+                        while start.elapsed().as_secs_f64() < 2.0 * budget {
+                            let info: Vec<u8> = (0..184).map(|_| (rng.next_u32() & 1) as u8).collect();
+                            let llr: Vec<f32> = conv::encode(&info)
+                                .iter()
+                                .map(|&b| (1.0 - 2.0 * b as f64 + sigma * rng.gauss()) as f32)
+                                .collect();
+                            bad += (v.decode(&llr) != info) as u64;
+                            n += 1;
+                        }
+                        (n, bad, start.elapsed().as_secs_f64())
+                    })
+                })
+                .collect();
             hs.into_iter().map(|h| h.join().unwrap()).collect()
         });
         let (n, bad) = res.iter().fold((0, 0), |a, r| (a.0 + r.0, a.1 + r.1));

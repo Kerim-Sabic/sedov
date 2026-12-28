@@ -19,9 +19,7 @@ pub const fn coded_len(info_bits: usize) -> usize {
 
 #[inline]
 fn outputs(reg: u32) -> u8 {
-    POLY.iter()
-        .enumerate()
-        .fold(0, |o, (i, p)| o | (((reg & p).count_ones() & 1) as u8) << i)
+    POLY.iter().enumerate().fold(0, |o, (i, p)| o | (((reg & p).count_ones() & 1) as u8) << i)
 }
 
 pub fn encode(info: &[u8]) -> Vec<u8> {
@@ -88,7 +86,7 @@ impl Viterbi {
         let mut s = 0usize;
         for t in (0..steps).rev() {
             bits[t] = (s & 1) as u8;
-            s = (s >> 1) | (survivors[t * STATES + s] as usize) * half;
+            s = (s >> 1) | ((survivors[t * STATES + s] as usize) * half);
         }
         bits.truncate(steps - TAIL);
         bits
@@ -137,10 +135,8 @@ mod tests {
         let sigma = 10f64.powf(6.0 / 20.0) / 2f64.sqrt();
         for _ in 0..20 {
             let info: Vec<u8> = (0..184).map(|_| (rng.next_u32() & 1) as u8).collect();
-            let llr: Vec<f32> = encode(&info)
-                .iter()
-                .map(|&b| (1.0 - 2.0 * b as f64 + sigma * rng.gauss()) as f32)
-                .collect();
+            let llr: Vec<f32> =
+                encode(&info).iter().map(|&b| (1.0 - 2.0 * b as f64 + sigma * rng.gauss()) as f32).collect();
             assert_eq!(v.decode(&llr), info);
         }
     }

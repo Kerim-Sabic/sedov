@@ -50,7 +50,10 @@ fn a_text_arrives_in_the_blink_of_an_eye() {
     let (time, content) = received(&log, 1).expect("nothing arrived");
     assert!(time < 1.2, "{time}");
     let p = Parcel::open(content, content.len()).unwrap().parcel;
-    assert_eq!((p.kind, String::from_utf8(p.body).unwrap().as_str()), (Kind::Text, "Vidimo se u 5 kod kafane. Donesi punjač!"));
+    assert_eq!(
+        (p.kind, String::from_utf8(p.body).unwrap().as_str()),
+        (Kind::Text, "Vidimo se u 5 kod kafane. Donesi punjač!")
+    );
     assert!(log.iter().any(|(_, w, e)| delivered(*w, e)));
 }
 

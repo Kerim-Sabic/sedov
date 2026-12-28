@@ -19,24 +19,68 @@ struct Base {
 }
 
 const BASES: [Base; 4] = [
-    Base { name: "R12", z: 120, kb: 12, mid: 6, rows: &[
-        &[0, 4, 6, 8, 10], &[0, 2, 4, 8, 9], &[0, 4, 5, 8, 9], &[0, 1, 4, 7, 8],
-        &[0, 3, 4, 7, 8], &[0, 4, 6, 8, 11], &[0, 1, 2, 6, 8], &[0, 4, 5, 8, 10],
-        &[0, 4, 5, 8, 11], &[1, 3, 4, 8, 9], &[0, 1, 3, 4, 10], &[0, 2, 4, 7, 8, 11]] },
-    Base { name: "R23", z: 90, kb: 16, mid: 4, rows: &[
-        &[0, 1, 2, 3, 4, 11, 13, 14, 15], &[0, 1, 2, 3, 7, 8, 9, 10, 12],
-        &[0, 1, 2, 3, 4, 5, 6, 10, 14], &[0, 1, 2, 3, 4, 9, 10, 12, 13],
-        &[0, 1, 2, 3, 5, 6, 8, 11], &[0, 1, 2, 3, 4, 6, 12, 13, 14],
-        &[0, 1, 2, 3, 4, 5, 7, 11, 15], &[0, 1, 2, 3, 4, 7, 8, 9, 15]] },
-    Base { name: "R34", z: 80, kb: 18, mid: 3, rows: &[
-        &[0, 1, 2, 3, 4, 5, 9, 10, 11, 15, 16, 17], &[0, 1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 15],
-        &[0, 1, 2, 3, 4, 5, 6, 8, 9, 13, 14, 17], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 17],
-        &[0, 1, 2, 3, 4, 5, 7, 8, 10, 12, 14, 16], &[0, 1, 2, 3, 4, 5, 6, 7, 11, 13, 14, 15]] },
-    Base { name: "R56", z: 72, kb: 20, mid: 2, rows: &[
-        &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18],
-        &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 17, 18, 19],
-        &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 17, 19],
-        &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 18, 19]] },
+    Base {
+        name: "R12",
+        z: 120,
+        kb: 12,
+        mid: 6,
+        rows: &[
+            &[0, 4, 6, 8, 10],
+            &[0, 2, 4, 8, 9],
+            &[0, 4, 5, 8, 9],
+            &[0, 1, 4, 7, 8],
+            &[0, 3, 4, 7, 8],
+            &[0, 4, 6, 8, 11],
+            &[0, 1, 2, 6, 8],
+            &[0, 4, 5, 8, 10],
+            &[0, 4, 5, 8, 11],
+            &[1, 3, 4, 8, 9],
+            &[0, 1, 3, 4, 10],
+            &[0, 2, 4, 7, 8, 11],
+        ],
+    },
+    Base {
+        name: "R23",
+        z: 90,
+        kb: 16,
+        mid: 4,
+        rows: &[
+            &[0, 1, 2, 3, 4, 11, 13, 14, 15],
+            &[0, 1, 2, 3, 7, 8, 9, 10, 12],
+            &[0, 1, 2, 3, 4, 5, 6, 10, 14],
+            &[0, 1, 2, 3, 4, 9, 10, 12, 13],
+            &[0, 1, 2, 3, 5, 6, 8, 11],
+            &[0, 1, 2, 3, 4, 6, 12, 13, 14],
+            &[0, 1, 2, 3, 4, 5, 7, 11, 15],
+            &[0, 1, 2, 3, 4, 7, 8, 9, 15],
+        ],
+    },
+    Base {
+        name: "R34",
+        z: 80,
+        kb: 18,
+        mid: 3,
+        rows: &[
+            &[0, 1, 2, 3, 4, 5, 9, 10, 11, 15, 16, 17],
+            &[0, 1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 15],
+            &[0, 1, 2, 3, 4, 5, 6, 8, 9, 13, 14, 17],
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 17],
+            &[0, 1, 2, 3, 4, 5, 7, 8, 10, 12, 14, 16],
+            &[0, 1, 2, 3, 4, 5, 6, 7, 11, 13, 14, 15],
+        ],
+    },
+    Base {
+        name: "R56",
+        z: 72,
+        kb: 20,
+        mid: 2,
+        rows: &[
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18],
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 17, 18, 19],
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 17, 19],
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 18, 19],
+        ],
+    },
 ];
 
 /// One closed walk: signed entries that must not sum to zero, and how bad it is if they do.
@@ -60,8 +104,7 @@ fn walks(base: &Base) -> (Vec<(usize, usize)>, usize, Vec<Walk>) {
         entries.push((r, base.kb + 1 + r));
         entries.push((r + 1, base.kb + 1 + r));
     }
-    let id: HashMap<(usize, usize), usize> =
-        entries.iter().enumerate().map(|(i, &e)| (e, i)).collect();
+    let id: HashMap<(usize, usize), usize> = entries.iter().enumerate().map(|(i, &e)| (e, i)).collect();
     let nb = base.kb + mb;
     let mut deg = vec![0usize; nb];
     for &(_, c) in &entries {
@@ -76,8 +119,12 @@ fn walks(base: &Base) -> (Vec<(usize, usize)>, usize, Vec<Walk>) {
     let mut path: Vec<(usize, usize)> = Vec::new(); // (row, col leaving that row)
     #[allow(clippy::too_many_arguments)]
     fn go(
-        path: &mut Vec<(usize, usize)>, len: usize, mb: usize, by_row: &[Vec<usize>],
-        id: &HashMap<(usize, usize), usize>, deg: &[usize],
+        path: &mut Vec<(usize, usize)>,
+        len: usize,
+        mb: usize,
+        by_row: &[Vec<usize>],
+        id: &HashMap<(usize, usize), usize>,
+        deg: &[usize],
         seen: &mut HashMap<Vec<(usize, i32)>, f64>,
     ) {
         let (row, col) = *path.last().unwrap();
@@ -138,15 +185,19 @@ fn walks(base: &Base) -> (Vec<(usize, usize)>, usize, Vec<Walk>) {
             }
         }
     }
-    let list = seen
-        .into_iter()
-        .filter(|(_, c)| *c > 0.05)
-        .map(|(terms, cost)| Walk { terms, cost })
-        .collect();
+    let list = seen.into_iter().filter(|(_, c)| *c > 0.05).map(|(terms, cost)| Walk { terms, cost }).collect();
     (entries, free, list)
 }
 
-fn anneal(base: &Base, free: usize, n: usize, walks: &[Walk], touch: &[Vec<u32>], seed: u64, budget: std::time::Duration) -> (f64, Vec<i32>) {
+fn anneal(
+    base: &Base,
+    free: usize,
+    n: usize,
+    walks: &[Walk],
+    touch: &[Vec<u32>],
+    seed: u64,
+    budget: std::time::Duration,
+) -> (f64, Vec<i32>) {
     let mut rng = Rng::new(seed);
     let mut s = vec![0i32; n];
     for v in s.iter_mut().take(free) {
@@ -156,9 +207,7 @@ fn anneal(base: &Base, free: usize, n: usize, walks: &[Walk], touch: &[Vec<u32>]
     let x = 1 + rng.below(base.z as u32 - 1) as i32;
     s[free] = x;
     s[free + 2] = x;
-    let hit = |s: &[i32], w: &Walk| {
-        w.terms.iter().map(|&(e, k)| s[e] * k).sum::<i32>().rem_euclid(base.z) == 0
-    };
+    let hit = |s: &[i32], w: &Walk| w.terms.iter().map(|&(e, k)| s[e] * k).sum::<i32>().rem_euclid(base.z) == 0;
     let mut cost: f64 = walks.iter().filter(|w| hit(&s, w)).map(|w| w.cost).sum();
     let (mut best, mut best_s) = (cost, s.clone());
     let start = std::time::Instant::now();
@@ -219,11 +268,26 @@ fn main() {
                 .filter(|w| w.terms.iter().map(|&(e, k)| s[e] * k).sum::<i32>().rem_euclid(base.z) == 0)
                 .count()
         };
-        println!("// {}: z={} cost={:.1} (worst {:.1}) 4-cycles={} 6-cycles={}", base.name, base.z, cost, found.last().unwrap().0, count(2), count(3));
+        println!(
+            "// {}: z={} cost={:.1} (worst {:.1}) 4-cycles={} 6-cycles={}",
+            base.name,
+            base.z,
+            cost,
+            found.last().unwrap().0,
+            count(2),
+            count(3)
+        );
         println!("// parity shift {}", s[free]);
         let mut i = 0;
         for cols in base.rows {
-            let row: Vec<String> = cols.iter().map(|c| { let v = format!("({c}, {})", s[i]); i += 1; v }).collect();
+            let row: Vec<String> = cols
+                .iter()
+                .map(|c| {
+                    let v = format!("({c}, {})", s[i]);
+                    i += 1;
+                    v
+                })
+                .collect();
             println!("    &[{}],", row.join(", "));
         }
     }

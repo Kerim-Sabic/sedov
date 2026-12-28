@@ -5,6 +5,10 @@ edition.workspace = true
 
 [lib]
 crate-type = ["cdylib"]
+# Its functions are for the browser. Some share their names with the system's,
+# which a test program must not replace.
+test = false
+doctest = false
 
 [dependencies]
 sedov-core = { path = "../core" }

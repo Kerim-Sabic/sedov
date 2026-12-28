@@ -86,10 +86,7 @@ impl Mul for C32 {
     type Output = C32;
     #[inline]
     fn mul(self, o: C32) -> C32 {
-        C32::new(
-            self.re * o.re - self.im * o.im,
-            self.re * o.im + self.im * o.re,
-        )
+        C32::new(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re)
     }
 }
 

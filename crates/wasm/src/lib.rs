@@ -99,11 +99,8 @@ pub extern "C" fn power_on(seed: f64, in_rate: f64, out_rate: f64) {
         });
     }));
     PHONE.with(|p| {
-        *p.borrow_mut() = Some(Phone {
-            station: Station::new(seed.to_bits()),
-            ears: Resampler::new(in_rate, SAMPLE_RATE),
-            out_rate,
-        });
+        *p.borrow_mut() =
+            Some(Phone { station: Station::new(seed.to_bits()), ears: Resampler::new(in_rate, SAMPLE_RATE), out_rate });
     });
 }
 
@@ -132,9 +129,8 @@ pub extern "C" fn set_effort(replays: usize) {
 /// `count` samples from the microphone are in the input.
 #[no_mangle]
 pub extern "C" fn hear(count: usize, now: f64) {
-    let samples: Vec<f32> = shared(|s| {
-        s.input.chunks_exact(4).take(count).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
-    });
+    let samples: Vec<f32> =
+        shared(|s| s.input.chunks_exact(4).take(count).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect());
     phone(|p| {
         let mut at_48k = Vec::with_capacity(2 * count);
         p.ears.process(&samples, &mut at_48k);

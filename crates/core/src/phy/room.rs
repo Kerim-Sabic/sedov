@@ -347,8 +347,7 @@ mod tests {
         fn new(snr_db: f32) -> Self {
             let ffts = Ffts::new();
             let mut rng = Rng::new(9);
-            let mut taps: Vec<f32> =
-                (0..N).map(|n| 0.06 * rng.gauss() as f32 * (-(n as f32) / 2400.0).exp()).collect();
+            let mut taps: Vec<f32> = (0..N).map(|n| 0.06 * rng.gauss() as f32 * (-(n as f32) / 2400.0).exp()).collect();
             taps[..LEAD].fill(0.0);
             taps[LEAD] = 1.0;
             let map = ToneMap::uniform(0..34, 4);
@@ -450,7 +449,10 @@ mod tests {
             let start = OnAir::new(&s.ffts, &silence, &s.waves[0], &s.ramp);
             room.relearn(
                 &s.ffts,
-                &[Heard { air: &start, seen: &s.seen[0], trust: &own }, Heard { air: &s.on_air(1), seen: &s.seen[1], trust: &own }],
+                &[
+                    Heard { air: &start, seen: &s.seen[0], trust: &own },
+                    Heard { air: &s.on_air(1), seen: &s.seen[1], trust: &own },
+                ],
                 10,
             );
             for n in 2..COUNT {
