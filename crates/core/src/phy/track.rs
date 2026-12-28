@@ -10,6 +10,7 @@ const FIRST_GUESS: f64 = 0.15;
 const TYPICAL_JERK: f64 = 0.08;
 
 /// A Kalman filter over position and speed.
+#[derive(Clone, Copy)]
 pub(super) struct Track {
     /// Middle of the symbol's window, in received samples.
     pub centre: f64,
@@ -42,6 +43,12 @@ impl Track {
         self.pp += 2.0 * self.pv + self.vv + q / 4.0;
         self.pv += self.vv + q / 2.0;
         self.vv += q;
+    }
+
+    /// The sound skipped `by` samples.
+    pub fn jump(&mut self, by: f64) {
+        self.centre += by;
+        self.pp += 1.0;
     }
 
     /// Compare the carriers' phases with what they should be. `points` holds

@@ -6,6 +6,9 @@
 //! symbol, as far as it can be guessed, keeps the picture current while
 //! phones and people move. And once error correction has turned a group of
 //! symbols from guesses into facts, the receiver goes over them again.
+//!
+//! Busy phones lose bits of sound, or pause for a moment, and everything after
+//! that comes too early or too late. The pilots tell, and tell where to go on.
 
 use super::detect::{Detector, Hit, WINDOW};
 use super::header::{self, Header, Kind};
@@ -13,8 +16,8 @@ use super::room::{trust, Ffts, Heard, OnAir, Room, LEAD};
 use super::track::Track;
 use super::tx::{analyse, fill_symbol, packet_crc, pilot, ramp, synthesize, Beacon, Packer};
 use super::{
-    bits_to_bytes, interleaver, pilot_offset, pilot_quadrants, qam, scramble, Channel, Coding, ToneMap, BANDS,
-    BAND_CARRIERS, CARRIERS, FIRST_CARRIER, GUARD, N, PACKET, PILOT_STEP,
+    bits_to_bytes, interleaver, is_pilot, pilot_quadrants, qam, scramble, Channel, Coding, ToneMap, BANDS,
+    BAND_CARRIERS, CARRIERS, FIRST_CARRIER, GUARD, N, PACKET, SYMBOL,
 };
 use crate::complex::C32;
 use crate::conv::Viterbi;
@@ -35,6 +38,13 @@ const CERTAIN: f32 = 40.0;
 /// Error, relative to the signal, that no model explains: carriers disturbing
 /// each other because the phones move within a symbol.
 const SELF_NOISE: f32 = 6e-4;
+/// When the pilots match this much worse than usual, the sound may have jumped.
+const ASTRAY: f32 = 0.5;
+/// How much they must stand out in another place, in units of what chance
+/// brings about on average. In a whole search it hardly ever gets to 5.
+const FOUND: f32 = 6.0;
+/// An error that grows this much from one symbol to the next is an accident.
+const SUDDEN: f32 = 4.0;
 
 /// What a frame revealed about the path between the phones.
 #[derive(Clone, Debug)]
@@ -52,6 +62,8 @@ pub struct Report {
     pub drift_ppm: f32,
     pub packets_ok: u32,
     pub packets_lost: u32,
+    /// Packets lost to gaps in the sound, which say nothing about the path.
+    pub packets_cut: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +102,8 @@ struct Link {
     error: f32,
     /// How far each sub-band is from that average, noise included.
     uneven: [f32; BANDS],
+    /// Symbols in a row that something went wrong with.
+    accidents: u8,
 }
 
 /// Where a symbol keeps its bits and pilots.
@@ -98,7 +112,16 @@ struct Layout {
     amp: f32,
     active: Vec<usize>,
     quads: [u8; CARRIERS],
-    offset: usize,
+    symbol: usize,
+}
+
+/// What became of one window.
+struct Equalised {
+    points: Vec<C32>,
+    /// One over each point's noise power.
+    precision: Vec<f32>,
+    /// Something went wrong here that says nothing about the room.
+    broken: bool,
 }
 
 /// A data symbol whose packets are not complete yet.
@@ -107,6 +130,7 @@ struct Pending {
     seen: Vec<C32>,
     /// The link just before it.
     link: Link,
+    broken: bool,
 }
 
 enum Stage {
@@ -123,12 +147,18 @@ struct Frame {
     /// Next symbol to demodulate, counted from the header.
     symbol: usize,
     track: Track,
+    /// How well the pilots usually match what they should be, from 0 to 1.
+    fit: f32,
+    /// They do not, so wait for enough sound to look for them elsewhere.
+    seeking: bool,
+    /// Samples by which the next symbol is somewhere else.
+    jump: f64,
     link: Option<Link>,
     /// What the carriers held just before the beacon.
     quiet: Vec<C32>,
     /// Where the beacon and header symbols were, for a second look once the
-    /// header's content is known.
-    centres: Vec<f64>,
+    /// header's content is known. None if the sound was cut there.
+    centres: Vec<Option<f64>>,
     header: Option<Header>,
     pending: VecDeque<Pending>,
     /// Soft bits of the header, or of all pending symbols.
@@ -141,7 +171,9 @@ struct Frame {
     next_index: u32,
     ok: u32,
     lost: u32,
-    snr_sum: f32,
+    cut: u32,
+    /// Sum of the signal quality over symbols, and how many there were.
+    snr: (f32, f32),
     /// Sum over symbols of each sub-band's error, and how many there were.
     errors: ([f32; BANDS], f32),
 }
@@ -264,7 +296,10 @@ impl Receiver {
         let frame_needs = self.frame.as_ref().map_or(u64::MAX, |f| match f.stage {
             // One more scan may find that a neighbouring peak was the real one.
             Stage::Sounding => (f.hit.start + (N + 2 * GUARD) as u64).max(f.noticed + N as u64 + 1),
-            _ => f.track.centre as u64 + N as u64 / 2 + 40,
+            _ => {
+                let more = if f.seeking { (f.outlook() - 1) * SYMBOL + N } else { 0 };
+                f.track.centre as u64 + (N / 2 + 40 + more) as u64
+            }
         });
         if end < scan_needs.min(frame_needs) {
             return false;
@@ -311,6 +346,9 @@ impl Receiver {
             stage: Stage::Sounding,
             symbol: 0,
             track: Track::new(hit.start as f64, 1.0),
+            fit: 0.0,
+            seeking: false,
+            jump: 0.0,
             link: None,
             quiet: Vec::new(),
             centres: Vec::new(),
@@ -323,7 +361,8 @@ impl Receiver {
             next_index: 0,
             ok: 0,
             lost: 0,
-            snr_sum: 0.0,
+            cut: 0,
+            snr: (0.0, 0.0),
             errors: ([0.0; BANDS], 0.0),
         }));
     }
@@ -385,9 +424,10 @@ impl Receiver {
         let (room, floor) = look(start);
         self.view.echo.copy_from_slice(room.taps());
         f.track = Track::new(start, step);
-        f.centres.push(f.track.centre);
+        f.centres.push(Some(f.track.centre));
         f.track.next();
-        f.link = Some(Link { room, previous: beacon.wave.clone(), floor, error: 0.1, uneven: [1.0; BANDS] });
+        let previous = beacon.wave.clone();
+        f.link = Some(Link { room, previous, floor, error: 0.1, uneven: [1.0; BANDS], accidents: 0 });
     }
 
     /// How much slower the other phone's clock seems to run, or the hands move
@@ -413,18 +453,36 @@ impl Receiver {
         1.0 + (-slope / (2.0 * bend)).clamp(-2.5, 2.5) * PACE
     }
 
-    /// Demodulate one symbol and append its soft bits to `f.soft`.
+    /// Demodulate one symbol and append its soft bits to `f.soft`. Or, if it is
+    /// not where it should be, ask to be called again with more sound.
     fn demodulate(&mut self, f: &mut Frame, map: &ToneMap) {
         let Some(mut link) = f.link.take() else { return };
         let channel = f.hit.channel;
         let layout = Layout::new(f.symbol, map);
-        let seen = self.align(&mut f.track, &link, channel, &layout);
-        match f.stage {
-            Stage::Data => f.pending.push_back(Pending { symbol: f.symbol, seen: seen.clone(), link: link.clone() }),
-            _ => f.centres.push(f.track.centre),
+        if f.symbol == 0 {
+            f.fit = link.likely_fit(&layout);
         }
-        let (points, precision) = self.equalise(&mut link, channel, &layout, &seen, None, &mut f.soft);
+        let torn = f.seeking && self.seek(f, &link, map);
+        let before = f.track;
+        let (seen, fit) = self.align(&mut f.track, &link, channel, &layout);
+        let astray = fit < ASTRAY * f.fit;
+        if astray && !f.seeking {
+            f.track = before;
+            f.seeking = true;
+            f.link = Some(link);
+            return;
+        }
+        f.seeking = false;
+        f.fit += if astray { -0.1 * f.fit } else { 0.3 * (fit - f.fit) };
+
+        let old = link.clone();
+        let Equalised { points, precision, broken } =
+            self.equalise(&mut link, channel, &layout, &seen, None, &mut f.soft);
         f.sure.resize(f.soft.len(), 0.0);
+        match f.stage {
+            Stage::Data => f.pending.push_back(Pending { symbol: f.symbol, seen, link: old, broken }),
+            _ => f.centres.push(Some(f.track.centre).filter(|_| !torn)),
+        }
 
         let mut quality = [0.0f32; BANDS];
         layout.active.iter().for_each(|&c| quality[c / BAND_CARRIERS] += precision[c] / BAND_CARRIERS as f32);
@@ -435,29 +493,86 @@ impl Receiver {
             snr_db: quality.map(|q| if q > 0.0 { 10.0 * q.max(1e-6).log10() } else { 0.0 }),
             echo: link.room.taps().to_vec(),
         };
-        let used = map.0.iter().filter(|&&b| b > 0).count().max(1) as f32;
-        f.snr_sum += self.view.snr_db.iter().sum::<f32>() / used;
-        // It takes a few symbols to get to know the room.
-        let weight = f.symbol.min(8) as f32;
-        f.errors.0.iter_mut().zip(link.uneven).for_each(|(e, u)| *e += weight * u * link.error);
-        f.errors.1 += weight;
+        if !broken {
+            let used = map.0.iter().filter(|&&b| b > 0).count().max(1) as f32;
+            f.snr.0 += self.view.snr_db.iter().sum::<f32>() / used;
+            f.snr.1 += 1.0;
+            // It takes a few symbols to get to know the room.
+            let weight = f.symbol.min(8) as f32;
+            f.errors.0.iter_mut().zip(link.uneven).for_each(|(e, u)| *e += weight * u * link.error);
+            f.errors.1 += weight;
+        }
 
         f.link = Some(link);
         f.track.next();
+        if f.jump != 0.0 {
+            f.track.jump(std::mem::take(&mut f.jump));
+        }
         f.symbol += 1;
         self.events.push_back(Event::Symbol);
     }
 
-    /// Find where exactly the symbol is, and return what its window holds.
-    fn align(&self, track: &mut Track, link: &Link, channel: Channel, layout: &Layout) -> Vec<C32> {
+    /// Look for this symbol's pilots, and those of the next, far from where
+    /// they were expected, and correct the track if they are there. Returns
+    /// whether it was this very symbol that got cut.
+    fn seek(&self, f: &mut Frame, link: &Link, map: &ToneMap) -> bool {
+        // Agreement for each shift from -N to N, in units of the usual.
+        let look = |ahead: usize| -> Vec<f32> {
+            let layout = Layout::new(f.symbol + ahead, map);
+            let mut x = vec![C32::ZERO; CARRIERS];
+            for c in layout.pilots() {
+                // All pilots count about the same, unless noise drowns them.
+                let p = link.room.h[c] * layout.pilot(c);
+                x[c] = p.scale(1.0 / (p.norm_sqr() + link.floor[c]).max(1e-20));
+            }
+            let mut wave = synthesize(&self.ffts.one, &x);
+            wave.resize(2 * N, 0.0);
+            let wanted = self.ffts.two.forward(&wave);
+            let start = f.track.centre + ahead as f64 * f.track.step() * SYMBOL as f64 - N as f64 / 2.0;
+            let start = start.round() as i64 - self.base as i64;
+            let mut all = Vec::with_capacity(2 * N);
+            for from in [start - N as i64, start] {
+                let sound: Vec<f32> = (from..from + 2 * N as i64)
+                    .map(|i| usize::try_from(i).ok().and_then(|i| self.buf.get(i)).copied().unwrap_or(0.0))
+                    .collect();
+                let both: Vec<C32> =
+                    self.ffts.two.forward(&sound).iter().zip(&wanted).map(|(s, w)| *s * w.conj()).collect();
+                all.extend_from_slice(&self.ffts.two.inverse(&both)[..N]);
+            }
+            let usual = (all.iter().map(|v| v * v).sum::<f32>() / all.len() as f32).sqrt().max(1e-20);
+            all.iter().map(|v| v / usual).collect()
+        };
+        let first = look(0);
+        let mut sum = first.clone();
+        let count = f.outlook();
+        for ahead in 1..count {
+            sum.iter_mut().zip(look(ahead)).for_each(|(s, v)| *s += v);
+        }
+        let Some((place, best)) = sum.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)) else { return false };
+        if best < FOUND * (count as f32).sqrt() || place.abs_diff(N) <= 4 {
+            return false;
+        }
+        let shift = place as f64 - N as f64;
+        let near = |at: usize| first[at.saturating_sub(4)..(at + 5).min(2 * N)].iter().fold(0.0f32, |a, b| a.max(*b));
+        let (here, there) = (near(N), near(place));
+        if here > there {
+            // Most of this symbol came before the jump.
+            f.jump = shift;
+        } else {
+            f.track.jump(shift);
+        }
+        here.min(there) > 0.15 * here.max(there)
+    }
+
+    /// Find where exactly the symbol is, and return what its window holds and
+    /// how well the pilots in it match what they should be.
+    fn align(&self, track: &mut Track, link: &Link, channel: Channel, layout: &Layout) -> (Vec<C32>, f32) {
         let spill = self.spill(link, channel);
         let strength = band_power(&link.room.h);
-        let seen = self.observe(track.centre, track.step());
+        let mut seen = self.observe(track.centre, track.step());
         let slip: Vec<(f32, C32, f32)> = layout
-            .active
-            .iter()
-            .filter(|&&c| layout.is_pilot(c))
-            .map(|&c| {
+            .pilots()
+            .map(|c| {
                 let x = link.room.h[c] * layout.pilot(c);
                 let noise = link.noise(c, layout.amp * layout.amp * strength[c / BAND_CARRIERS]);
                 let omega = TAU * (FIRST_CARRIER + c) as f32 / N as f32;
@@ -465,10 +580,17 @@ impl Receiver {
             })
             .collect();
         if track.correct(&slip) {
-            self.observe(track.centre, track.step())
-        } else {
-            seen
+            seen = self.observe(track.centre, track.step());
         }
+        let (mut both, mut wanted, mut got) = (0.0, 0.0, 0.0);
+        for c in layout.pilots() {
+            let (x, y) = (link.room.h[c] * layout.pilot(c), seen[c] - spill[c]);
+            let weight = 1.0 / (x.norm_sqr() + link.floor[c]).max(1e-20);
+            both += (y * x.conj()).re * weight;
+            wanted += x.norm_sqr() * weight;
+            got += y.norm_sqr() * weight;
+        }
+        (seen, both / (wanted * got).sqrt().max(1e-20))
     }
 
     /// What the previous symbol leaves ringing in the current window.
@@ -478,8 +600,7 @@ impl Receiver {
 
     /// Turn one window into soft bits, appended to `soft`, and learn from it
     /// what has changed in the room. `hints` are what error correction already
-    /// made of the same bits. Returns the demodulated points and how precise
-    /// each is, as one over its noise power.
+    /// made of the same bits.
     fn equalise(
         &self,
         link: &mut Link,
@@ -488,7 +609,8 @@ impl Receiver {
         seen: &[C32],
         hints: Option<&[f32]>,
         soft: &mut Vec<f32>,
-    ) -> (Vec<C32>, Vec<f32>) {
+    ) -> Equalised {
+        let usual = (link.error, link.uneven);
         let ramp = ramp(channel);
         let h: Vec<C32> = link.room.h.iter().map(|h| h.scale(layout.amp)).collect();
         let strength = band_power(&h);
@@ -506,7 +628,7 @@ impl Receiver {
                 smear = link.room.smear(&self.ffts, air, &sent);
             }
             let miss = |c: usize| (seen[c] - smear[c] - link.room.h[c] * layout.pilot(c)).norm_sqr();
-            let misses = layout.active.iter().filter(|&&c| layout.is_pilot(c)).map(|&c| miss(c)).collect();
+            let misses = layout.pilots().map(miss).collect();
             link.judge(layout, &strength, misses);
             let mut bit = 0;
             for &c in &layout.active {
@@ -532,6 +654,18 @@ impl Receiver {
             self.demapper.soft(points[c], layout.map.0[c / BAND_CARRIERS] as usize, precision[c], soft);
         }
 
+        // A bang, or a cut in the sound, says nothing about the room. But if it
+        // does not pass, something has changed.
+        let broken = link.accidents < 2 && link.error > 0.02 && link.error > SUDDEN * usual.0;
+        if broken {
+            link.accidents += 1;
+            (link.error, link.uneven) = usual;
+            if let Some((wave, _)) = guess {
+                link.previous = wave;
+            }
+            return Equalised { points, precision, broken };
+        }
+        link.accidents = 0;
         let trust: Vec<f32> = (0..CARRIERS)
             .map(|c| {
                 let b = c / BAND_CARRIERS;
@@ -545,7 +679,7 @@ impl Receiver {
             link.room.learn(&self.ffts, Heard { air: &air, seen, trust: &trust }, LEARN_PASSES);
             link.previous = wave;
         }
-        (points, precision)
+        Equalised { points, precision, broken }
     }
 
     fn read_header(&mut self, f: &mut Frame) -> bool {
@@ -587,19 +721,21 @@ impl Receiver {
             waves.push(synthesize(&self.ffts.one, &fill_symbol(i, map, bits)));
         }
         let airs: Vec<OnAir> = waves.windows(2).map(|w| OnAir::new(&self.ffts, &w[0], &w[1], &ramp)).collect();
-        let seen: Vec<Vec<C32>> = f.centres.iter().map(|&c| self.observe(c, f.track.step())).collect();
+        let seen: Vec<Option<Vec<C32>>> =
+            f.centres.iter().map(|c| c.map(|c| self.observe(c, f.track.step()))).collect();
+        let Some(Some(first)) = seen.first() else { return };
         for passes in [5, 6] {
-            let mut level = link.room.floor(&self.ffts, beacon, &airs[0], &seen[0], &f.quiet);
+            let mut level = link.room.floor(&self.ffts, beacon, &airs[0], first, &f.quiet);
             let strength = band_power(&link.room.h);
             for (c, n) in level.iter_mut().enumerate().filter(|(_, n)| **n > 0.0) {
                 *n += SELF_NOISE * beacon.power() * strength[c / BAND_CARRIERS];
             }
             let trust = trust(&level);
-            let heard: Vec<Heard> =
-                airs.iter().zip(&seen).map(|(air, seen)| Heard { air, seen, trust: &trust }).collect();
+            let whole = airs.iter().zip(&seen).filter_map(|(air, seen)| Some((air, seen.as_ref()?)));
+            let heard: Vec<Heard> = whole.map(|(air, seen)| Heard { air, seen, trust: &trust }).collect();
             link.room.relearn(&self.ffts, &heard, passes);
         }
-        link.floor = link.room.floor(&self.ffts, beacon, &airs[0], &seen[0], &f.quiet);
+        link.floor = link.room.floor(&self.ffts, beacon, &airs[0], first, &f.quiet);
         link.previous = waves.pop().unwrap_or_default();
     }
 
@@ -644,18 +780,20 @@ impl Receiver {
                 }
             }
 
+            let per_symbol = coding.map.bits_per_symbol();
+            let cut = f.pending.iter().take((f.at + len).div_ceil(per_symbol)).any(|p| p.broken);
             for data in packets {
                 match data {
                     Some(data) => {
                         f.ok += 1;
                         self.events.push_back(Event::Packet { session: h.session, index: f.next_index, data });
                     }
+                    None if cut => f.cut += 1,
                     None => f.lost += 1,
                 }
                 f.next_index += 1;
             }
             // Symbols that belong entirely to finished groups are not needed any more.
-            let per_symbol = coding.map.bits_per_symbol();
             let finished = (f.at + len) / per_symbol;
             f.at = f.at + len - finished * per_symbol;
             f.pending.drain(..finished.min(f.pending.len()));
@@ -715,10 +853,11 @@ impl Receiver {
             gain: link.room.h.iter().map(|h| h.norm_sqr()).collect(),
             noise: link.floor.clone(),
             error: f.errors.0.map(|e| e / f.errors.1.max(1.0)),
-            snr_db: f.snr_sum / f.symbol.max(1) as f32,
+            snr_db: f.snr.0 / f.snr.1.max(1.0),
             drift_ppm: -f.track.drift_ppm() as f32,
             packets_ok: f.ok,
             packets_lost: f.lost,
+            packets_cut: f.cut,
         };
         // `centre` is already that of the symbol after the last one.
         let end = (f.track.centre - (N / 2 + GUARD) as f64).max(0.0) as u64;
@@ -726,7 +865,32 @@ impl Receiver {
     }
 }
 
+impl Frame {
+    /// How many symbols to look at, from the current one on, to find the place
+    /// again. Fewer sub-bands have fewer pilots to go by.
+    fn outlook(&self) -> usize {
+        let channel = self.hit.channel;
+        let (carriers, symbols) = match &self.header {
+            Some(h) => (h.coding.map.active_carriers(), h.coding.symbols(h.count as usize)),
+            None => (channel.header_bands().len() * BAND_CARRIERS, 0),
+        };
+        let left = channel.header_symbols() + symbols - self.symbol;
+        800usize.div_ceil(carriers.max(1)).clamp(2, 4).min(left).max(1)
+    }
+}
+
 impl Link {
+    /// How well the pilots should match if there is nothing but noise.
+    fn likely_fit(&self, layout: &Layout) -> f32 {
+        let (mut sum, mut count) = (0.0, 1e-9);
+        for c in layout.pilots() {
+            let signal = self.room.h[c].norm_sqr() * layout.amp * layout.amp;
+            sum += signal / (signal + self.floor[c]).max(1e-20);
+            count += 1.0;
+        }
+        (sum / count).sqrt()
+    }
+
     /// Expected noise on a carrier in a sub-band of the given signal power.
     fn noise(&self, c: usize, strength: f32) -> f32 {
         self.floor[c] + self.error * strength + 1e-20
@@ -737,7 +901,7 @@ impl Link {
     fn judge(&mut self, layout: &Layout, strength: &[f32; BANDS], miss: Vec<f32>) {
         // One figure for the error that grows with the signal ...
         let (mut sum, mut weight) = (4.0 * self.error, 4.0);
-        let pilots = || layout.active.iter().copied().filter(|&c| layout.is_pilot(c)).zip(&miss);
+        let pilots = || layout.pilots().zip(&miss);
         for (c, miss) in pilots() {
             let signal = strength[c / BAND_CARRIERS];
             let w = signal / (signal + self.floor[c]);
@@ -767,12 +931,16 @@ impl Layout {
             amp: map.amplitude(),
             active: (0..CARRIERS).filter(|c| map.0[c / BAND_CARRIERS] > 0).collect(),
             quads: pilot_quadrants(symbol),
-            offset: pilot_offset(symbol),
+            symbol,
         }
     }
 
     fn is_pilot(&self, c: usize) -> bool {
-        c % PILOT_STEP == self.offset
+        is_pilot(self.symbol, c)
+    }
+
+    fn pilots(&self) -> impl Iterator<Item = usize> + '_ {
+        self.active.iter().copied().filter(|&c| self.is_pilot(c))
     }
 
     /// The pilot that carrier `c` carries.

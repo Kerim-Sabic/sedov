@@ -3,8 +3,8 @@
 use super::header::Header;
 use super::plan::crest_db;
 use super::{
-    bytes_to_bits, interleaver, is_gap, pilot_offset, pilot_quadrants, qam, scramble, Channel, Coding, ToneMap,
-    BAND_CARRIERS, CARRIERS, FIRST_CARRIER, GUARD, N, PACKET, PILOT_STEP, SYMBOL,
+    bytes_to_bits, interleaver, is_gap, is_pilot, pilot_quadrants, qam, scramble, Channel, Coding, ToneMap,
+    BAND_CARRIERS, CARRIERS, FIRST_CARRIER, GUARD, N, PACKET, SYMBOL,
 };
 use crate::complex::C32;
 use crate::crc::{crc32, crc32_more};
@@ -149,7 +149,6 @@ impl Packer {
 pub(super) fn fill_symbol(symbol: usize, map: &ToneMap, bits: &[u8]) -> Vec<C32> {
     let amp = map.amplitude();
     let quads = pilot_quadrants(symbol);
-    let offset = pilot_offset(symbol);
     let mut spectrum = vec![C32::ZERO; CARRIERS];
     let mut at = 0;
     for (c, slot) in spectrum.iter_mut().enumerate() {
@@ -157,7 +156,7 @@ pub(super) fn fill_symbol(symbol: usize, map: &ToneMap, bits: &[u8]) -> Vec<C32>
         if b == 0 {
             continue;
         }
-        *slot = if c % PILOT_STEP == offset {
+        *slot = if is_pilot(symbol, c) {
             pilot(quads[c]).scale(amp)
         } else {
             at += b;

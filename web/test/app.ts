@@ -3,10 +3,15 @@
  * through real Web Audio, with their loudspeakers and microphones joined by a
  * simulated room. Nothing is audible.
  *
- * Run `npm run build` first, then: node test/app.ts [name of one test]
+ * Run `cargo build --release` and `npm run build` first, then:
+ * node test/app.ts [part of the name of one test]
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Frame, type Page } from 'playwright-core';
 
 const PORT = 4179;
@@ -250,6 +255,63 @@ const tests: Record<string, (browser: Browser) => Promise<string>> = {
     return `went on from ${from}%`;
   },
 
+  async 'a recording, through the real microphone input'() {
+    const folder = mkdtempSync(join(tmpdir(), 'sedov-'));
+    const [played, heard] = [join(folder, 'played.wav'), join(folder, 'heard.wav')];
+    const tool = fileURLToPath(new URL(`../../target/release/sedov${process.platform === 'win32' ? '.exe' : ''}`, import.meta.url));
+    execFileSync(tool, ['send', '-m', 'From the command line, across a room', '-o', played]);
+    execFileSync(tool, ['room', played, heard, '--distance', '1.5']);
+    const browser = await launch([
+      '--use-fake-ui-for-media-stream',
+      '--use-fake-device-for-media-stream',
+      `--use-file-for-fake-audio-capture=${heard}`,
+    ]);
+    const page = await browser.newPage();
+    await page.goto(HOME);
+    await page.click('#mirror');
+    await headline(page.mainFrame(), 'Received');
+    must((await page.textContent('.said')) === 'From the command line, across a room', 'the message changed on the way');
+    await browser.close();
+    rmSync(folder, { recursive: true });
+    return 'read at 1.5 m';
+  },
+
+  async 'things shared from other apps, and what is left after a restart'(browser) {
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(HOME);
+    await page.waitForFunction(() => document.getElementById('offline')!.textContent!.startsWith('Stored'), null, { timeout: 20_000 });
+    await page.evaluate(() => {
+      const form = document.createElement('form');
+      Object.assign(form, { method: 'POST', action: './?share', enctype: 'multipart/form-data' });
+      const [words, file] = [document.createElement('input'), document.createElement('input')];
+      Object.assign(words, { name: 'text', value: 'Look at this' });
+      const shared = new DataTransfer();
+      shared.items.add(new File(['one two three'], 'Čaj & kafa.txt', { type: 'text/plain' }));
+      Object.assign(file, { type: 'file', name: 'files' });
+      file.files = shared.files;
+      form.append(words, file);
+      document.body.append(form);
+      form.submit();
+    });
+    await page.waitForSelector('.piece.file b');
+    must((await page.textContent('.piece.file b')) === 'Čaj & kafa.txt', 'the name changed');
+    must((await page.inputValue('#text')) === 'Look at this', 'the text is missing');
+    // Nobody is there to hear it, so it stays on the list until sent again.
+    await page.goto(`${HOME}?quiet`);
+    await page.evaluate(() => (navigator.mediaDevices.getUserMedia = () => Promise.reject(new Error('none'))));
+    await page.fill('#text', 'Still here');
+    await page.click('#send');
+    await headline(page.mainFrame(), 'Played');
+    await page.reload();
+    await page.waitForSelector('.item .said');
+    must((await page.textContent('.item .said')) === 'Still here', 'the list is empty after a restart');
+    await page.evaluate(() => (navigator.mediaDevices.getUserMedia = () => Promise.reject(new Error('none'))));
+    await page.click('.item button[title="Send again"]');
+    await headline(page.mainFrame(), 'Played');
+    await page.context().close();
+    return 'both work';
+  },
+
   async 'without internet, after one visit'(browser) {
     const context = await browser.newContext();
     const page = await context.newPage();
@@ -272,9 +334,11 @@ await new Promise<void>((resolve, reject) => {
   server.stdout.on('data', (d: Buffer) => d.toString().includes('localhost') && resolve());
   server.on('exit', () => reject(new Error('The server did not start. Is the app built?')));
 });
-const browser = await chromium
-  .launch({ channel: process.env.BROWSER ?? 'chrome', headless: true })
-  .catch(() => chromium.launch({ channel: 'msedge', headless: true }));
+/** Chrome, or Edge where there is none. */
+function launch(args: string[] = []): Promise<Browser> {
+  return chromium.launch({ channel: 'chrome', args }).catch(() => chromium.launch({ channel: 'msedge', args }));
+}
+const browser = await launch();
 let failed = 0;
 const only = process.argv[2];
 const chosen = Object.entries(tests).filter(([name]) => !only || name.includes(only));

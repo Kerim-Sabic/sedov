@@ -169,10 +169,12 @@ pub fn frame_seconds(channel: Channel, symbols: usize) -> f64 {
     ((1 + channel.header_symbols() + symbols) * SYMBOL) as f64 / SAMPLE_RATE
 }
 
-/// First pilot of a symbol; it walks so that every carrier is a pilot in turn.
+/// Whether a carrier of this symbol is a pilot. They walk, so that every
+/// carrier is one in turn, and each sub-band has them in other places: an even
+/// comb would look much the same after a jump of a sixteenth of a symbol.
 #[inline]
-fn pilot_offset(symbol: usize) -> usize {
-    (symbol * 5 + 3) % PILOT_STEP
+fn is_pilot(symbol: usize, carrier: usize) -> bool {
+    (carrier + 7 * (carrier / BAND_CARRIERS)) % PILOT_STEP == (symbol * 5 + 3) % PILOT_STEP
 }
 
 /// Known QPSK value on every carrier of a symbol; pilots read their slot.
@@ -235,8 +237,12 @@ mod tests {
 
     #[test]
     fn pilots_visit_every_carrier() {
-        let mut seen: Vec<usize> = (0..PILOT_STEP).map(pilot_offset).collect();
-        seen.sort_unstable();
-        assert_eq!(seen, (0..PILOT_STEP).collect::<Vec<_>>());
+        for c in 0..CARRIERS {
+            assert_eq!((0..PILOT_STEP).filter(|&s| is_pilot(s, c)).count(), 1);
+        }
+        for band in 0..BANDS {
+            let pilots = (0..BAND_CARRIERS).filter(|c| is_pilot(7, band * BAND_CARRIERS + c)).count();
+            assert_eq!(pilots, PILOTS_PER_BAND);
+        }
     }
 }

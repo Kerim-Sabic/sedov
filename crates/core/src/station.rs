@@ -579,6 +579,7 @@ impl Station {
                 l if l >= 0.5 => 3.0,
                 l if l >= 0.1 => 1.5,
                 l if l > 0.0 => 0.5,
+                _ if report.packets_ok == 0 => 0.0,
                 _ => -0.5,
             };
             i.caution = i.caution.clamp(0.0, 8.0);

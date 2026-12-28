@@ -2,7 +2,7 @@
 import type { Kind } from './core.ts';
 import { icon } from './feed.ts';
 import { about, extension, size } from './format.ts';
-import { draw, read, thumb } from './photo.ts';
+import { draw, pixelsOf, read, thumb } from './photo.ts';
 import type { openStudio } from './studio.ts';
 
 type Studio = ReturnType<typeof openStudio>;
@@ -209,7 +209,7 @@ export class Tray {
         if (!canvas || !piece.pixels || !piece.ready) continue;
         const pixels = this.untouched(piece)
           ? piece.pixels
-          : await this.studio.show(piece.ready.subarray(0, this.budget)).catch(() => null);
+          : await this.studio.show(piece.ready.subarray(0, this.budget)).then((p) => p && pixelsOf(p), () => null);
         if (pixels) draw(pixels, canvas);
         if (this.stale) break;
       }

@@ -13,6 +13,8 @@ export type ToLink =
 export type FromLink =
   | { type: 'play'; sound: Float32Array<ArrayBuffer> }
   | { type: 'sent'; key: string; session: number }
+  /** The microphone delivers sound now. */
+  | { type: 'awake' }
   | { type: 'event'; event: CoreEvent }
   | { type: 'start'; session: number; bytes: Uint8Array<ArrayBuffer>; total: number }
   | { type: 'view'; view: View }
@@ -25,6 +27,7 @@ let core: Core | null = null;
 let rate = 48000;
 /** Seconds of sound processed since `since`, to notice falling behind. */
 let [heard, since, effort] = [0, 0, 3];
+let awake = false;
 /** How much of each arriving parcel the page has seen. */
 const shown = new Map<number, number>();
 
@@ -57,6 +60,10 @@ function pump(): void {
 function hear(samples: Float32Array): void {
   if (!core) return;
   const t = now();
+  if (!awake && samples.some((v) => v !== 0)) {
+    awake = true;
+    post({ type: 'awake' });
+  }
   // A pause means the microphone was closed; start counting anew.
   if (since === 0 || t - since - heard > 2) [heard, since] = [0, t];
   heard += samples.length / rate;

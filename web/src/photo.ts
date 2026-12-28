@@ -1,4 +1,5 @@
 /** Photos on their way into and out of the format that is sent. */
+import type { Picture } from './core.ts';
 
 /** Longest side of a photo that is sent. */
 const SIDE = 1280;
@@ -34,6 +35,9 @@ function canvas(width: number, height: number): [HTMLCanvasElement, CanvasRender
   c.imageSmoothingQuality = 'high';
   return [el, c];
 }
+
+/** Workers of some browsers cannot make these themselves. */
+export const pixelsOf = (p: Picture): ImageData => new ImageData(p.rgba, p.width, p.height);
 
 export function draw(pixels: ImageData, on: HTMLCanvasElement): void {
   if (on.width !== pixels.width) on.width = pixels.width;

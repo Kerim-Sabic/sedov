@@ -184,11 +184,13 @@ export class Mirror {
 
   private readonly draw = (ms: number): void => {
     requestAnimationFrame(this.draw);
-    if (document.hidden) return;
+    // With nothing going on, half the pictures will do, and the battery lasts.
+    const idle = this.mood === 'off' || this.mood === 'listening';
+    if (document.hidden || (idle && ms - this.lastFrame < 30)) return;
     const seconds = Math.min(0.1, (ms - this.lastFrame) / 1000);
     this.lastFrame = ms;
     // Weak graphics chips get fewer pixels to fill.
-    this.slow = this.slow * 0.95 + (seconds > 0.028 ? 0.05 : 0);
+    if (!idle) this.slow = this.slow * 0.95 + (seconds > 0.028 ? 0.05 : 0);
     if (this.slow > 0.6 && this.sharpness > 0.8) {
       this.sharpness *= 0.75;
       this.slow = 0;
@@ -201,7 +203,7 @@ export class Mirror {
     const goal = {
       power: this.mood === 'off' ? 0.5 : 1,
       inward: this.mood === 'receiving' ? 1 : 0,
-      flow: this.mood === 'off' || this.mood === 'listening' ? 1 : 0.35,
+      flow: idle ? 1 : 0.35,
       shown: this.picture ? 1 : 0,
       bezel: this.mood === 'off' ? 0.35 : 1,
     };

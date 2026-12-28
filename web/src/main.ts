@@ -8,7 +8,7 @@ import { size, took, about } from './format.ts';
 import { Instruments } from './instruments.ts';
 import type { FromLink, ToLink } from './link.worker.ts';
 import { Mirror } from './mirror.ts';
-import { read, thumb, toFile } from './photo.ts';
+import { pixelsOf, read, thumb, toFile } from './photo.ts';
 import { store as disk, type Item } from './store.ts';
 import { openStudio } from './studio.ts';
 import { Tray } from './tray.ts';
@@ -69,6 +69,8 @@ const text = $<HTMLTextAreaElement>('text');
 
 let link: Worker | null = null;
 let power: 'off' | 'starting' | 'on' | 'broken' = 'off';
+/** Whether the microphone delivers anything yet. */
+let hearing = false;
 const post = (m: ToLink, transfer: Transferable[] = []) => link?.postMessage(m, transfer);
 const seconds = () => performance.now() / 1000;
 
@@ -101,8 +103,6 @@ interface Transfer {
 let sending: Transfer | null = null;
 let receiving: Transfer | null = null;
 const queue: Item[] = [];
-/** Sealed content, by item. */
-const parcels = new Map<string, Uint8Array<ArrayBuffer>>();
 let playing: { since: number; seconds: number } | null = null;
 let noticed = 0;
 
@@ -135,11 +135,10 @@ const feed = new Feed($('feed'), {
   open: (item) => view(item),
   copy: (item) => void copy(item.text ?? ''),
   keep: (item) => void keep(item),
-  again: (item) => void again(item),
+  again,
   remove(item) {
     feed.remove(item.id);
     items.delete(item.id);
-    parcels.delete(item.id);
     void store.remove(item.id);
     if (item.incoming) post({ type: 'forget', session: item.session });
     app.dataset.items = feed.empty ? 'none' : 'some';
@@ -212,7 +211,7 @@ async function enqueue(item: Item, parcel: Promise<Uint8Array<ArrayBuffer>>): Pr
   changed(item);
   try {
     const sealed = await parcel;
-    parcels.set(item.id, sealed);
+    item.parcel = sealed;
     item.sealed = sealed.length;
     if (item.kind === 'picture') item.size = Math.min(item.size, sealed.length);
     item.state = 'queued';
@@ -236,7 +235,7 @@ function next(): void {
   sending = { item, progress: null, since: seconds(), unanswered: 0, ahead: 0, shown: 0 };
   notice = null;
   post({ type: 'configure', setup: setup() });
-  post({ type: 'send', key: item.id, parcel: parcels.get(item.id)!.slice() });
+  post({ type: 'send', key: item.id, parcel: item.parcel! });
   changed(item);
   render();
 }
@@ -249,7 +248,7 @@ function sent(state: Item['state']): void {
   item.took = state === 'delivered' ? seconds() - since : undefined;
   sending = null;
   changed(item);
-  void store.put({ ...item, blob: undefined });
+  void store.put(item);
   const facts = `${item.kind === 'text' ? 'Message' : `${label(item)}, ${size(item.size)}`}`;
   if (state === 'delivered') {
     // Short ones say little about the speed.
@@ -264,26 +263,23 @@ function sent(state: Item['state']): void {
     say('Nobody answered', 'Is Sedov open and listening on the other phone? Hold them close, with the volume all the way up.', {
       until: Infinity,
       choices: [
-        ['Try again', () => void again(item)],
-        ['Play to everyone near', () => { choose('all'); void again(item); }],
+        ['Try again', () => again(item)],
+        ['Play to everyone near', () => { choose('all'); again(item); }],
       ],
     });
   }
   next();
 }
 
-async function again(item: Item): Promise<void> {
+function again(item: Item): void {
   void (power === 'on' ? air.wake() : start());
-  const parcel = parcels.get(item.id);
-  if (!parcel) {
-    say('This one is gone', 'After a restart only the list remains. Pick the file again.');
-    return;
-  }
+  if (!item.parcel || queue.includes(item) || sending?.item === item) return;
   notice = null;
+  // Up to the top of the list with it.
   feed.remove(item.id);
   item.took = undefined;
   item.state = 'preparing';
-  void enqueue(item, Promise.resolve(parcel));
+  void enqueue(item, Promise.resolve(item.parcel));
 }
 
 function stop(): void {
@@ -316,7 +312,7 @@ function arriving(p: Progress): void {
   let k = known.get(p.session);
   if (!k) {
     // Perhaps the rest of something that was interrupted.
-    const before = [...items.values()].find((i) => i.incoming && i.session === p.session);
+    const before = [...items.values()].find((i) => i.state === 'stalled' && i.session === p.session);
     const item = before ?? newItem({ incoming: true, kind: 'file', state: 'receiving', session: p.session });
     // It began when its first tones were heard.
     k = { item, since: seconds() - noticed < 3 ? noticed : seconds(), settled: false };
@@ -335,6 +331,8 @@ function arriving(p: Progress): void {
   if (item.name || item.text || p.blocks > 14) changed(item);
 }
 
+const developed = (picture: Uint8Array) => studio.show(picture).then((p) => p && pixelsOf(p), () => null);
+
 /** Show as much as can be told from the beginning. */
 async function glimpse(session: number, bytes: Uint8Array<ArrayBuffer>, total: number): Promise<void> {
   const k = known.get(session);
@@ -347,7 +345,7 @@ async function glimpse(session: number, bytes: Uint8Array<ArrayBuffer>, total: n
   k.settled = parcel.kind === 'file';
   const picture = parcel.kind === 'picture' ? parcel.body : parcel.preview;
   if (picture.length > 12) {
-    const pixels = await studio.show(picture).catch(() => null);
+    const pixels = await developed(picture);
     if (pixels && k.item.state === 'receiving') {
       mirror.show(pixels);
       k.item.thumb = await thumb(pixels);
@@ -382,7 +380,7 @@ async function arrived(session: number, content: Uint8Array<ArrayBuffer>): Promi
   describe(item, opened.parcel, opened.size);
   let pixels: ImageData | null = null;
   if (item.kind === 'picture') {
-    pixels = await studio.show(opened.parcel.body).catch(() => null);
+    pixels = await developed(opened.parcel.body);
     if (pixels) item.blob = await toFile(pixels);
   } else if (item.kind === 'file') {
     item.blob = new Blob([opened.parcel.body], { type: item.mime });
@@ -486,6 +484,11 @@ function onLink({ data }: MessageEvent<FromLink>): void {
       if (item) item.session = data.session;
       break;
     }
+    case 'awake':
+      hearing = true;
+      if (notice?.headline === MUTE[0]) notice = null;
+      render();
+      break;
     case 'event':
       on(data.event);
       break;
@@ -503,6 +506,8 @@ function onLink({ data }: MessageEvent<FromLink>): void {
       break;
   }
 }
+
+const MUTE = ['The microphone is silent', 'This phone may have switched it off for all apps. Look in its quick settings.'] as const;
 
 async function start(): Promise<void> {
   if (power === 'starting' || power === 'on') return;
@@ -529,6 +534,12 @@ async function start(): Promise<void> {
     power = 'on';
     configure();
     void keepAwake();
+    hearing ||= !air.hears;
+    setTimeout(() => {
+      if (hearing) return;
+      hearing = true;
+      say(...MUTE, { until: Infinity });
+    }, 3000);
     if (!air.hears) {
       say('This phone cannot hear', 'It can still play to everyone near. To receive, allow the microphone in the browser’s settings and reload.', { until: seconds() + 12 });
     }
@@ -549,7 +560,8 @@ function render(): void {
   }
   const active = receiving ?? sending;
   let [headline, detail] = ['Send anything by sound', 'Photos, files and messages, from phone to phone. No internet, no pairing, no account.'];
-  let mood: 'off' | 'listening' | 'sending' | 'receiving' = power === 'on' ? 'listening' : 'off';
+  const ready = power === 'on' && hearing;
+  let mood: 'off' | 'listening' | 'sending' | 'receiving' = ready ? 'listening' : 'off';
   let progress: number | null = null;
   let choices: Notice['choices'] = [];
 
@@ -576,7 +588,7 @@ function render(): void {
     }
     if (!incoming && active.unanswered >= 2 && !setup().broadcast) {
       headline = 'No answer yet';
-      detail = 'Turn the volume all the way up and hold the phones close together.';
+      detail = 'Turn the volume all the way up and hold the bottom edges of the phones close together.';
     }
   } else if (notice) {
     ({ headline, detail } = notice);
@@ -585,18 +597,19 @@ function render(): void {
     if (notice.mood) progress = 1;
   } else if (power === 'starting') {
     [headline, detail] = ['Allow the microphone', 'It is how this phone hears the other one. Nothing is recorded.'];
-  } else if (power === 'on') {
-    const soon = now - noticed < 1.2;
-    if (soon) mood = 'receiving';
-    headline = soon ? 'Something is coming' : 'Listening';
+  } else if (power === 'on' && !ready) {
+    [headline, detail] = ['One moment', 'The microphone is starting.'];
+  } else if (ready) {
+    headline = air.hears ? 'Listening' : 'Ready to send';
     detail = {
-      one: feed.empty ? 'Open Sedov on the other phone too, then send something from either one.' : '',
+      one: feed.empty ? 'Open Sedov on the other phone too. Turn both up loud and hold the bottom edges close together.' : '',
       all: 'Everyone near with Sedov open gets it. Nobody confirms, so it takes longer.',
       silent: 'Uses tones that most people cannot hear. Slower, and the phones must be close.',
     }[mode()];
+    if (!air.hears) detail = 'Without the microphone, this phone can only play to everyone near.';
   }
 
-  app.dataset.power = power;
+  app.dataset.power = power === 'on' && !ready ? 'starting' : power;
   app.dataset.mood = mood;
   mirror.mood = mood;
   mirror.progress = progress;
@@ -637,7 +650,7 @@ function put(node: HTMLElement, words: string): void {
 }
 
 setInterval(() => {
-  if (receiving || sending || notice || seconds() - noticed < 2) render();
+  if (receiving || sending || notice) render();
 }, 100);
 
 function fit(): void {
@@ -750,7 +763,6 @@ $('clear').onclick = () => {
     if (['received', 'stalled'].includes(item.state) || (!item.incoming && item !== sending?.item && !queue.includes(item))) {
       feed.remove(item.id);
       items.delete(item.id);
-      parcels.delete(item.id);
       if (item.incoming) post({ type: 'forget', session: item.session });
     }
   }

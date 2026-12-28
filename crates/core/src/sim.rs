@@ -261,6 +261,9 @@ pub struct Conversation {
     pub now: f64,
     /// Seconds each phone is deaf after playing a sound.
     pub deaf_for: [f64; 2],
+    /// How often per second a busy phone's microphone stumbles: it loses 3 to
+    /// 32 ms of sound, or pauses for as long.
+    pub stutter: f64,
     /// What each microphone is going to pick up from now on.
     ears: [VecDeque<f32>; 2],
     /// When the sound each is playing ends.
@@ -280,6 +283,7 @@ impl Conversation {
             scenes: [back, scene],
             now: 0.0,
             deaf_for: [0.0; 2],
+            stutter: 0.0,
             ears: Default::default(),
             playing: [None; 2],
             deaf_until: [0.0; 2],
@@ -305,9 +309,22 @@ impl Conversation {
         const STEP: usize = 960;
         self.now += STEP as f64 / SAMPLE_RATE;
         std::array::from_fn(|me| {
-            let heard: Vec<f32> = (0..STEP)
+            let mut heard: Vec<f32> = (0..STEP)
                 .map(|_| self.ears[me].pop_front().unwrap_or(0.0) + self.rng.gauss() as f32 * 1e-4)
                 .collect();
+            if self.stutter > 0.0 && self.rng.unit() < self.stutter * STEP as f64 / SAMPLE_RATE {
+                let length = 128 * (1 + self.rng.below(12) as usize);
+                let at = self.rng.below(STEP as u32) as usize;
+                if self.rng.below(2) == 0 {
+                    heard.splice(at..at, vec![0.0; length]);
+                } else {
+                    // The rest of it is missing from what comes next.
+                    let now = length.min(STEP - at);
+                    heard.drain(at..at + now);
+                    let later = (length - now).min(self.ears[me].len());
+                    self.ears[me].drain(..later);
+                }
+            }
             if self.playing[me].is_some_and(|end| self.now >= end) {
                 self.playing[me] = None;
                 self.deaf_until[me] = self.now + self.deaf_for[me];

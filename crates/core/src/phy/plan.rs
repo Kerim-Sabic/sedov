@@ -246,6 +246,7 @@ mod tests {
             drift_ppm: 0.0,
             packets_ok: 0,
             packets_lost: 0,
+            packets_cut: 0,
         }
     }
 

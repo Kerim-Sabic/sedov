@@ -11,6 +11,9 @@ function offline(): Plugin {
     apply: 'build',
     configResolved: (config) => void (out = config.build.outDir),
     closeBundle() {
+      const used = ['uqr', '@fontsource-variable/mona-sans', '@fontsource-variable/martian-mono'];
+      const licences = used.map((name) => `${name}\n\n${readFileSync(`node_modules/${name}/LICENSE`, 'utf8').trim()}\n`);
+      writeFileSync(join(out, 'licenses.txt'), `Sedov contains work by others:\n\n\n${licences.join('\n\n')}`);
       const files = readdirSync(out, { recursive: true, withFileTypes: true })
         .filter((f) => f.isFile())
         .map((f) => relative(out, join(f.parentPath, f.name)).split(sep).join('/'))

@@ -28,6 +28,8 @@ export interface Item {
   text?: string;
   /** The content, or for pictures an ordinary image made from it. */
   blob?: Blob;
+  /** For things sent: ready to be sent again. */
+  parcel?: Uint8Array<ArrayBuffer>;
   /** Small image for the list. */
   thumb?: Blob;
   /** Seconds it took. */

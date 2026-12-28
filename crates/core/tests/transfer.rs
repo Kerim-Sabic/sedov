@@ -159,6 +159,19 @@ fn people_talking_do_not_get_in_the_way() {
 }
 
 #[test]
+fn a_busy_phone_that_drops_bits_of_sound_still_gets_it_all() {
+    let content = bytes(12_000);
+    for seed in 0..4 {
+        let mut talk = Conversation::new(Scene::home(0.3, seed));
+        talk.stutter = 1.0;
+        talk.phones[0].send(&content, 0.0);
+        let log = run(&mut talk, 40.0, delivered);
+        let (time, got) = received(&log, 1).expect("nothing arrived");
+        assert!(*got == content && time < 20.0, "room {seed}: {time}");
+    }
+}
+
+#[test]
 fn nobody_there_is_noticed() {
     let mut talk = Conversation::new(Scene::home(0.3, 10));
     talk.deaf_for[1] = f64::INFINITY;

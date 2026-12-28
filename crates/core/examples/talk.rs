@@ -2,6 +2,7 @@
 //!
 //! Run: cargo run --release --example talk [bytes] [shake] [noise dB] [seconds an iPhone needs to reopen its microphone]
 
+use sedov_core::phy::Channel;
 use sedov_core::rng::Rng;
 use sedov_core::sim::{Conversation, Scene};
 use sedov_core::station::{Event, Setup};
@@ -10,6 +11,7 @@ fn main() {
     let arg = |n: usize, d: f64| std::env::args().nth(n).and_then(|s| s.parse().ok()).unwrap_or(d);
     let (bytes, shake, noise, deaf) = (arg(1, 40_000.0) as usize, arg(2, 1.0), arg(3, 40.0), arg(4, 0.0));
     let log = std::env::var("LOG").is_ok();
+    let stutter: f64 = std::env::var("STUTTER").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
     let first: u64 = std::env::var("ROOM").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
     println!("{bytes} bytes, hands {shake}, noise {noise} dB, microphone reopens in {deaf} s");
     println!("distance  arrived   seconds until it is there (middle, worst)   confirmed   bytes/s overall");
@@ -24,7 +26,10 @@ fn main() {
                         let content: Vec<u8> = (0..bytes).map(|_| rng.next_u32() as u8).collect();
                         let mut talk = Conversation::new(Scene { shake, noise_db: noise, ..Scene::home(d, seed) });
                         talk.deaf_for = [deaf; 2];
-                        talk.phones.iter_mut().for_each(|p| p.configure(Setup { deaf_for: deaf, ..Setup::default() }));
+                        talk.stutter = stutter;
+                        let channel = if std::env::var("SILENT").is_ok() { Channel::Silent } else { Channel::Audible };
+                        let setup = Setup { deaf_for: deaf, channel, ..Setup::default() };
+                        talk.phones.iter_mut().for_each(|p| p.configure(setup));
                         for _ in 0..20 {
                             talk.step();
                         }

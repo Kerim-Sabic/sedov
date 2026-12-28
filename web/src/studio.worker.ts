@@ -1,12 +1,12 @@
 /** Heavy work without a deadline: packing, and developing pictures. */
-import { Core, type Parcel } from './core.ts';
+import { Core, type Parcel, type Picture } from './core.ts';
 
 export interface Jobs {
   seal(parcel: Parcel): Uint8Array<ArrayBuffer>;
   open(bytes: Uint8Array, total: number): { parcel: Parcel; size: number } | null;
   /** Any beginning of the result is a picture, too. */
   develop(rgba: Uint8ClampedArray, width: number, height: number, budget: number): Uint8Array<ArrayBuffer>;
-  show(picture: Uint8Array): ImageData | null;
+  show(picture: Uint8Array): Picture | null;
 }
 
 export type ToStudio = { type: 'start'; module: WebAssembly.Module } | { id: number; job: keyof Jobs; args: unknown[] };
@@ -18,10 +18,7 @@ const jobs: Jobs = {
   seal: (parcel) => core.seal(parcel),
   open: (bytes, total) => core.open(bytes, total),
   develop: (rgba, width, height, budget) => core.encodePicture(rgba, width, height, budget),
-  show(picture) {
-    const p = core.decodePicture(picture);
-    return p && new ImageData(p.rgba, p.width, p.height);
-  },
+  show: (picture) => core.decodePicture(picture),
 };
 
 onmessage = ({ data }: MessageEvent<ToStudio>) => {

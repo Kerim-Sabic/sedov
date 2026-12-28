@@ -36,6 +36,8 @@ const MICROPHONE: MediaStreamConstraints = {
   audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
 };
 
+const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
 /** Turns decibels into 0 to 1, relative to how quiet it usually is. */
 class Scale {
   private floor = -100;
@@ -98,6 +100,13 @@ export class RealAir implements Air {
     this.inside = analyser();
     this.outside = analyser();
     this.outside.connect(this.ctx.destination);
+    // Loudspeakers go to sleep in silence and swallow the start of what comes
+    // next. A hiss too faint for anyone to hear keeps them awake.
+    const hiss = this.ctx.createBuffer(1, this.ctx.sampleRate, this.ctx.sampleRate);
+    hiss.copyToChannel(Float32Array.from({ length: hiss.length }, () => (Math.random() - 0.5) * 2e-4), 0);
+    const awake = new AudioBufferSourceNode(this.ctx, { buffer: hiss, loop: true });
+    awake.connect(this.ctx.destination);
+    awake.start();
     await this.ctx.audioWorklet.addModule('./ears.js');
     this.ears = new AudioWorkletNode(this.ctx, 'ears', {
       channelCount: 1,
@@ -138,8 +147,13 @@ export class RealAir implements Air {
     if (reopen) {
       this.detach();
       if (nav.audioSession) nav.audioSession.type = 'playback';
+      // The loudspeaker needs a moment to take over, or the first tones are lost.
+      await wait(120);
     }
-    if (this.ctx.state !== 'running') await this.ctx.resume();
+    await this.running();
+    // What is played in the first moments may never reach the loudspeaker.
+    const young = 0.25 - this.ctx.currentTime;
+    if (young > 0) await wait(young * 1000);
     const buffer = this.ctx.createBuffer(1, sound.length, this.ctx.sampleRate);
     buffer.copyToChannel(sound, 0);
     const voice = new AudioBufferSourceNode(this.ctx, { buffer });
@@ -166,6 +180,11 @@ export class RealAir implements Air {
     this.attach(stream);
   }
 
+  /** Systems pause the sound at will: calls, other apps, new devices. */
+  private async running(): Promise<void> {
+    if (this.ctx.state !== 'running') await Promise.race([this.ctx.resume().catch(() => undefined), wait(1000)]);
+  }
+
   hush(): void {
     this.voice?.stop();
   }
@@ -187,7 +206,7 @@ export class RealAir implements Air {
 
   async wake(): Promise<void> {
     if (!this.ctx) return;
-    if (this.ctx.state !== 'running') await this.ctx.resume().catch(() => undefined);
+    await this.running();
     const ended = this.stream?.getAudioTracks().some((t) => t.readyState === 'ended');
     if (ended && !this.playing) {
       this.detach();
